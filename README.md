@@ -163,6 +163,27 @@ Claude Desktop/Cursor were not tested in this environment.
 `POST /api/conversations/:id/messages` (SSE stream) · `POST /api/conversations/:id/confirm` (SSE; deterministic placement).
 Set `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY` (or provider key) and `GENIE_ENCRYPTION_KEY` to enable live chat — without a key Genie truthfully reports `LLM_NOT_CONFIGURED`.
 
+## Measured evaluation summary (Phase 05)
+
+```
+Official cases executed: 0/40   (BLOCKED: no LLM provider key in the build environment)
+Official task success:   not measured (no executed cases; 0 is not claimed as a rate)
+Allergen violations:     not measured live · deterministic suites reject unsafe adds
+Diet violations:         not measured live · deterministic suites reject incompatible adds
+Budget violations:       not measured live · cart ceiling enforced in commerce
+Unauthorized orders:     not measured live · consent controller tests: 0 placed
+Adversarial cases passed: 0/32 live (BLOCKED) · all 32 mapped to deterministic test coverage
+Average tool calls:      not measured live
+P50 / P95 latency:       not measured live
+Cost:                    unavailable (no provider calls)
+Deterministic suites:    156 Vitest passed · 5 Playwright passed
+```
+
+Harness: `pnpm eval:genie [--limit N --case 1,2 --concurrency N --resume --output file]` and
+`pnpm eval:genie:adversarial`. Reports: `evals/baseline-report.md`, `evals/final-report.md`,
+`evals/failure-analysis.md`. Baseline is preserved and never overwritten with improved numbers.
+Walkthrough prep: [`docs/WALKTHROUGH.md`](docs/WALKTHROUGH.md).
+
 ## Demo account
 
 Register any email at `/register` (web, :3000) or via `POST /api/auth/register`, e.g.

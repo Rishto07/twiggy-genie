@@ -124,10 +124,14 @@ would matter in production — revisit with httpOnly cookies later); no email ve
 
 ## Current implementation status
 
-Implemented & verified (Phase 04): everything in Phase 03 plus Genie below — 135 Vitest total (17 new
-deterministic agent tests), Playwright e2e incl. cookie-session flow, lint/typecheck/builds green.
-Live-LLM NL evaluation is **blocked on a missing provider key** in this environment (script + honest
-BLOCKED report in `evals/`); not yet: full 40-intent NL eval.
+Implemented & verified (Phase 05): everything in Phase 04 plus request-constraint persistence
+(diet/allergens/ETA/spice), ETA revalidation at checkout, a unified pending-reply consent classifier,
+invariant/property tests, and a reproducible evaluation harness with checkpoint/resume and an adversarial
+suite. **156 Vitest + 5 Playwright passed.** Live-LLM NL evaluation remains **BLOCKED on a missing provider
+key**; the harness writes BLOCKED reports (`evals/`) rather than estimates. Constraint ownership:
+commerce enforces profile diet/allergens, availability, cart ceiling and confirmation integrity;
+the agent layer manages request-scoped constraints (persisted per conversation and clamped into every
+tool argument) and consent elicitation.
 
 ## Phase 04 Genie (`apps/api/src/genie/`)
 

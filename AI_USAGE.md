@@ -79,6 +79,19 @@ missing PATCH and hijacked SSE responses lacking CORS headers (both fixed, E2E-v
 **Live NL evaluation was NOT executed: no LLM API key exists in this environment** (`evals/genie-results.json`
 records BLOCKED, executed=0). Executed: full Vitest (135), lint, typecheck, build, Playwright (2).
 
+## Phase 05 addendum (2026-12-21, same session/model)
+
+| Task | Generated implementation | Human verification still required |
+|---|---|---|
+| Constraint persistence | Deterministic extraction/merge of diet, request allergens, ETA, spice; persisted per conversation; clamped into tool args; ETA revalidation at cart/preview | Review interpretation of "under ₹X" (total) vs per-dish |
+| Consent audit | Unified `classifyPendingReply`; 8 negative/ambiguous authorization messages tested; cart/profile changes invalidate | Extend with more paraphrases |
+| Invariants | `apps/api/tests/invariants.test.ts` (ownership, totals, single consumption, no partial mutation, ceiling tamper, 5-way concurrency) | Review the seeded random property test |
+| Eval harness | `scripts/eval/harness.ts`, `genie-eval.ts`, `adversarial-cases.ts` (32 cases), `pnpm eval:genie[:adversarial]`, checkpoint/resume/backoff/concurrency, PASS/FAIL/BLOCKED/ERROR, latency percentiles | Needs a provider key to execute live |
+| Reports | `evals/baseline-report.md`, `final-report.md`, `failure-analysis.md`, BLOCKED JSON artifacts, README measured summary, `docs/WALKTHROUGH.md` | Confirm no metric overstated |
+| Live LLM evaluation | **NOT executed** — no provider key in this environment; recorded as BLOCKED (0/40, 0/32) | Supply key and run |
+
+Executed: full Vitest (156), lint, typecheck, build, Playwright (5), eval harness runs (BLOCKED reports).
+
 ## What was actually executed (not merely written)
 
 `pnpm install` · Docker PostgreSQL up · migrations on `twiggy` + `twiggy_test` · dataset ingestion ×2 (idempotent)

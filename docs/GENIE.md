@@ -123,6 +123,16 @@ allow-list and credentialed CORS). Authorization-header auth is unchanged, so AP
 contains no tokens and no LLM keys. Remaining limitation: cookie is host-only on the API origin; a
 same-origin BFF would be the next step for a single-domain deployment.
 
+## Request constraints beyond budget (Phase 05)
+
+Every request-specific restriction is extracted deterministically and persisted (`state.requestConstraints`):
+diet (stricter-only across turns), extra allergens to avoid (additive-only, normalised), max ETA and max
+spice (minimum wins). They are merged into `search_restaurants` arguments on every call and restated in the
+authoritative context block, so they survive searches, cart changes and later turns that don't repeat them.
+ETA is revalidated against achievable cart/preview estimates on `view_cart`/`preview_order`; a violating
+preview keeps no confirmation (`ETA_EXCEEDED`). Extracting is one-way: only an explicit user instruction
+can raise a ceiling, and the model cannot widen any of these.
+
 ## Evaluation status (honest)
 
 - **Mock-model tests** (`apps/api/tests/genie.test.ts`, 17 tests): deterministic scripted provider driving
