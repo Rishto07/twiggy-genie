@@ -1,0 +1,30 @@
+{
+  "name": "twiggy-genie",
+  "private": true,
+  "version": "0.1.0",
+  "packageManager": "pnpm@10.34.10",
+  "scripts": {
+    "build:packages": "pnpm --filter @tg/contracts build && pnpm --filter @tg/domain build && pnpm --filter @tg/config build && pnpm --filter @tg/database build",
+    "build": "pnpm build:packages && pnpm --filter @tg/api build && pnpm --filter @tg/web build",
+    "dev": "pnpm build:packages && pnpm --parallel --filter @tg/api --filter @tg/web run dev",
+    "db:up": "docker compose up -d db",
+    "db:migrate": "pnpm --filter @tg/database migrate",
+    "db:ingest": "tsx scripts/ingest/index.ts",
+    "lint": "eslint . --max-warnings=0",
+    "typecheck": "pnpm build:packages && pnpm --filter @tg/api typecheck && pnpm --filter @tg/web typecheck && pnpm --filter @tg/domain typecheck && pnpm --filter @tg/contracts typecheck && pnpm --filter @tg/database typecheck && pnpm --filter @tg/config typecheck",
+    "test": "pnpm build:packages && vitest run",
+    "test:domain": "vitest run packages/domain",
+    "dev:api": "pnpm build:packages && pnpm --filter @tg/api dev",
+    "dev:web": "pnpm --filter @tg/web dev"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.24.0",
+    "dotenv": "^16.4.7",
+    "eslint": "^9.24.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.3",
+    "typescript-eslint": "^8.29.0",
+    "vitest": "^3.1.2"
+  },
+  "pnpm": { "onlyBuiltDependencies": ["argon2", "esbuild"] }
+}

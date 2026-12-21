@@ -1,0 +1,16 @@
+node_modules/
+dist/
+.next/
+out/
+.env
+.env.*
+!.env.example
+*.log
+coverage/
+.turbo/
+data/raw/
+data/*.json
+!data/.gitkeep
+.DS_Store
+*.tsbuildinfo
+.eslintcache
