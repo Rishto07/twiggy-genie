@@ -49,6 +49,19 @@ unchanged (120/3,000) → `pnpm test` (78) → lint → typecheck → `pnpm buil
 (eval token → menu → search → add → reject non-veg → preview → place → track → cancel) → web HTTP 200s →
 Playwright e2e (1 passed, after installing the matching Chromium headless shell).
 
+## Phase 03 addendum (2026-12-21, same session/model)
+
+| Task | Generated implementation | Human verification still required |
+|---|---|---|
+| MCP gateway (official SDK 1.32.3) | Stateless Streamable HTTP at `/mcp`, per-request authenticated `McpServer`, 8 typed tools (snake_case), structured outputs, coded `isError` results | Verify against your judge clients; Claude/Cursor untested here |
+| Reusable client | `apps/api/src/mcp/client.ts` (`TwiggyMcpClient`) for Phase 04 + tests | Review timeout/meta handling |
+| Tests | 22 MCP integration/adversarial/cross-interface + 18 hidden-test-simulation scenarios, all over real HTTP + real Postgres; Inspector 2.13.0 CLI sequence recorded in `docs/MCP-EVIDENCE.md` | Re-run `pnpm test:mcp`; try Inspector yourself |
+| Interoperability bug found & fixed | SDK clients validate present `structuredContent` even on `isError`, mangling commerce codes → errors now carried as JSON text only; client parses them back. Also fixed stale-server confusion during smoke (port owner) | — |
+
+Executed for Phase 03: baseline `pnpm test` (78) → SDK install/inspection → live SDK-client smoke on the
+real dataset → `pnpm test:mcp` (40 new) → full `pnpm test` → lint/typecheck/build → Inspector CLI
+tools/list + search/add/preview/place/track + rejected non-veg add → CI watched green.
+
 ## What was actually executed (not merely written)
 
 `pnpm install` · Docker PostgreSQL up · migrations on `twiggy` + `twiggy_test` · dataset ingestion ×2 (idempotent)

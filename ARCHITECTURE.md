@@ -124,9 +124,42 @@ would matter in production — revisit with httpOnly cookies later); no email ve
 
 ## Current implementation status
 
-Implemented & verified (Phase 02): everything in Phase 01 plus the commerce engine below, migration `0001`,
-78 automated tests against a real test DB, 1 Playwright browser e2e, lint, typecheck, production builds, CI.
-Not yet: `/mcp` server (Phase 03), LLM agent/chat, eval runner over the 40 intents.
+Implemented & verified (Phase 03): everything in Phase 02 plus the MCP gateway below, 40 new MCP tests
+(118 Vitest total) against a real test DB over real HTTP, 1 Playwright e2e, Inspector 2.13.0 evidence,
+lint, typecheck, production builds, green CI. Not yet: LLM agent/chat (Phase 04 uses
+`apps/api/src/mcp/client.ts`), full 40-intent NL eval runner.
+
+## Phase 03 MCP gateway (`apps/api/src/mcp/`)
+
+```mermaid
+sequenceDiagram
+  participant C as MCP client (judge/agent)
+  participant G as /mcp gateway (per-request)
+  participant S as Commerce services
+  participant DB as PostgreSQL
+  C->>G: POST /mcp tools/call (Bearer)
+  G->>G: authenticateBearer (hash lookup)
+  G->>S: service(userId from token, snake_case args mapped)
+  S->>DB: Sentinel checks + tx
+  DB-->>S: rows
+  S-->>G: typed view / CommerceError(code)
+  G-->>C: structuredContent (+text) or isError JSON text
+```
+
+Request lifecycle: authenticate (401 JSON-RPC `-32001` on failure) → build a fresh `McpServer` bound to
+that userId → stateless `StreamableHTTPServerTransport` (`sessionIdGenerator: undefined`,
+`enableJsonResponse: true`, DNS-rebinding protection with per-request Host + configured Origins) →
+SDK-validated tool dispatch → shared services. Session model: none — statelessness is precisely why
+cross-user leakage/session fixation have no surface; horizontal scaling needs no sticky sessions.
+Tool dispatch maps snake_case externals to internal contracts, catches `CommerceError` into
+`isError` results (JSON text, no `structuredContent` — SDK clients would otherwise validate it against
+the success schema and mangle codes; verified live), and maps unexpected errors to a sanitised
+`INTERNAL_ERROR`. Confirmation sequence is the Phase 02 protocol unchanged, with the high-value
+second stage exposed as `preview_order {acknowledge_high_value:true, confirmation_id}` — no ninth tool.
+Prompt-injection containment: catalogue descriptions are never serialised into MCP output, and every
+mutation re-runs Sentinel checks, so injected text has neither a channel nor authority. Full tool
+reference: `docs/MCP.md`. Trade-off accepted: stateless JSON mode offers no server-push (notifications/
+sampling unsupported and not claimed); GET without SSE Accept returns 406.
 
 ## Phase 02 commerce engine (`apps/api/src/commerce/`)
 

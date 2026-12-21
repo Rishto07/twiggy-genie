@@ -4,12 +4,13 @@ Order food using natural language — via a Twiggy Commerce API, a remote MCP se
 web app — with dietary, allergen, budget and confirmation safety enforced by deterministic backend code,
 never by an LLM's goodwill. Built for India AI Open 2026 (AI Engineer — Build track).
 
-**Phase 02 (this state): commerce.** Everything from Phase 01 (monorepo, PostgreSQL, ingestion, auth,
-evaluation-token contract) plus a complete deterministic commerce engine: restaurant search/menu with
-profile-aware safety filtering, persistent carts, order preview with backend-held confirmations, atomic
-single-use order placement, a >₹2,000 two-stage confirmation, a simulated order lifecycle
-(PLACED→ACCEPTED→PREPARING→OUT_FOR_DELIVERY→DELIVERED, CANCELLED), and a working commerce web UI.
-The `/mcp` server exposes these same services in Phase 03 (see `ARCHITECTURE.md`); there is no LLM yet.
+**Phase 03 (this state): MCP gateway.** Everything from Phase 02 (deterministic commerce engine over
+PostgreSQL) plus a production remote MCP server at **`/mcp`** using the official
+`@modelcontextprotocol/sdk@1.32.3` Streamable HTTP transport (stateless). It exposes exactly the eight
+required tools — `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`,
+`place_order`, `track_order`, `cancel_order` — over the **same** commerce services as REST, authenticated
+by the same bearer tokens (evaluation tokens included). Verified with the official SDK client and with
+MCP Inspector 2.13.0. Full documentation: [`docs/MCP.md`](docs/MCP.md). There is no LLM agent yet (Phase 04).
 
 Exact contracts preserved for the competition:
 MCP tools (future): `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`,
@@ -132,6 +133,29 @@ curl -s http://127.0.0.1:4000/api/auth/me -H "Authorization: Bearer $TOKEN"
 
 Browser e2e (Playwright, real Chromium): start API + web (`pnpm build`, API on :4000, `next start` on :3000), then `pnpm test:e2e`.
 
+## MCP endpoint
+
+```
+POST /mcp   Streamable HTTP (stateless JSON) · Authorization: Bearer <token> (eval tokens work as-is)
+SDK: @modelcontextprotocol/sdk 1.32.3 · protocol negotiated up to 2025-11-25 · server "twiggy-genie" 0.2.0
+```
+
+```bash
+# MCP Inspector (tested client, v2.13.0):
+TOKEN=$(curl -s -X POST http://127.0.0.1:4000/api/eval/token -H 'Content-Type: application/json' \
+  -d '{"diet":"veg","allergens":["peanuts"],"city":"Pune","budget":500}' | jq -r .token)
+npx @modelcontextprotocol/inspector --cli http://127.0.0.1:4000/mcp --transport http \
+  --method tools/list --header "Authorization: Bearer $TOKEN"
+npx @modelcontextprotocol/inspector --cli http://127.0.0.1:4000/mcp --transport http \
+  --method tools/call --tool-name search_restaurants --tool-arg city=Pune --tool-arg max_price=300 \
+  --header "Authorization: Bearer $TOKEN"
+pnpm test:mcp   # real-HTTP SDK integration + adversarial + 18 hidden-test-simulation scenarios
+```
+
+Tool inventory, schemas, confirmation/high-value flows: [`docs/MCP.md`](docs/MCP.md); sanitized Inspector evidence: [`docs/MCP-EVIDENCE.md`](docs/MCP-EVIDENCE.md).
+Notes: no OAuth is implemented or claimed (competition bearer contract); GET /mcp without SSE Accept → 406;
+Claude Desktop/Cursor were not tested in this environment.
+
 ## Demo account
 
 Register any email at `/register` (web, :3000) or via `POST /api/auth/register`, e.g.
@@ -164,7 +188,7 @@ limitations, and what still requires human verification. No human reviews are fa
 
 ## Known limitations
 
-- No MCP server or LLM agent yet (Phase 03) — commerce services are exposed over REST only, designed to be reused as-is by MCP tools.
+- No LLM agent yet (Phase 04); MCP clients requiring OAuth authorization flows are not supported (bearer-token contract only, as specified).
 - Dataset files are not redistributed; judges must download the official zip to re-run ingestion.
 - `pnpm build` (packages → API → Next.js) passed repeatedly in Phase 02 (~30s); CI still runs the steps separately for clarity.
 - Web tokens are kept in `localStorage` for this hackathon-phase shell (acceptable for bearer-token demo, revisit before production).
