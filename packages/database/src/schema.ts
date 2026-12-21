@@ -155,6 +155,8 @@ export const carts = pgTable(
     id: uuid("id").primaryKey().defaultRandom(),
     userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
     restaurantId: text("restaurant_id").references(() => restaurants.sourceId),
+    /** Persistent tighten-only spending ceiling for this cart (paise); null = profile budget only. */
+    budgetCeilingPaise: integer("budget_ceiling_paise"),
     status: cartStatusEnum("status").notNull().default("active"),
     /** Incremented on every mutation so stale order confirmations are invalidated. */
     version: integer("version").notNull().default(1),
@@ -164,6 +166,7 @@ export const carts = pgTable(
     index("carts_user_idx").on(t.userId),
     uniqueIndex("carts_one_active_per_user").on(t.userId).where(sql`status = 'active'`),
     check("carts_version_pos", sql`version >= 1`),
+    check("carts_budget_ceiling_pos", sql`budget_ceiling_paise is null or budget_ceiling_paise > 0`),
   ],
 );
 
@@ -280,9 +283,27 @@ export const conversations = pgTable(
     userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
     channel: text("channel").notNull().default("web"),
     title: text("title"),
+    /** Structured Genie state: constraints, references, pending clarification, journal (sanitized). */
+    state: jsonb("state").notNull().default(sql`'{}'::jsonb`),
+    /** Deterministic consent/checkout state machine; the LLM never writes this directly. */
+    checkoutState: text("checkout_state").notNull().default("IDLE"),
+    /** AES-256-GCM ciphertext of the pending MCP confirmation token (never plaintext, never model-visible). */
+    pendingConfirmationCiphertext: text("pending_confirmation_ciphertext"),
+    pendingConfirmationExpiresAt: timestamp("pending_confirmation_expires_at", { withTimezone: true }),
+    pendingCartVersion: integer("pending_cart_version"),
+    pendingRequiresHighValue: boolean("pending_requires_high_value").notNull().default(false),
+    /** Request-scoped budget ceiling in paise (tighten-only unless user explicitly raises it). */
+    requestBudgetPaise: integer("request_budget_paise"),
     ...timestamps,
   },
-  (t) => [index("conversations_user_idx").on(t.userId)],
+  (t) => [
+    index("conversations_user_idx").on(t.userId),
+    check(
+      "conversations_checkout_state_valid",
+      sql`checkout_state in ('IDLE','BROWSING','CART_READY','AWAITING_CONFIRMATION','AWAITING_HIGH_VALUE_CONFIRMATION','PLACING_ORDER','ORDER_PLACED','CONFIRMATION_EXPIRED','RECOVERABLE_ERROR')`,
+    ),
+    check("conversations_request_budget_pos", sql`request_budget_paise is null or request_budget_paise > 0`),
+  ],
 );
 
 export const conversationMessages = pgTable(

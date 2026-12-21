@@ -1,5 +1,5 @@
 import { and, asc, eq } from "drizzle-orm";
-import { pricingBreakdown, validateQuantity } from "@tg/domain";
+import { effectiveBudgetPaise, pricingBreakdown, validateQuantity } from "@tg/domain";
 import { cartItems, carts, dishes, restaurants, type Db } from "@tg/database";
 import { getUserContext, type Executor, type UserContext } from "./context.js";
 import { conflict, notFound, unprocessable } from "./errors.js";
@@ -48,6 +48,12 @@ export async function cartView(db: Db, userId: string) {
   if (!cart) {
     return {
       cart: null,
+      budget: {
+        profileBudgetPaise: ctx.budgetPaise,
+        cartCeilingPaise: null,
+        effectiveBudgetPaise: ctx.budgetPaise,
+        remainingBudgetPaise: ctx.budgetPaise,
+      },
       items: [],
       restaurant: null,
       pricing: pricingBreakdown([]),
@@ -69,8 +75,16 @@ export async function cartView(db: Db, userId: string) {
       });
     }
   }
+  const pricingForBudget = pricingBreakdown(items.map((i) => ({ unitPricePaise: i.unitPricePaise, quantity: i.quantity })));
+  const effectiveBudget = effectiveCartBudgetPaise(ctx, cart.budgetCeilingPaise);
   return {
-    cart: { id: cart.id, restaurantId: cart.restaurantId, version: cart.version, status: cart.status },
+    cart: { id: cart.id, restaurantId: cart.restaurantId, version: cart.version, status: cart.status, budgetCeilingPaise: cart.budgetCeilingPaise },
+    budget: {
+      profileBudgetPaise: ctx.budgetPaise,
+      cartCeilingPaise: cart.budgetCeilingPaise,
+      effectiveBudgetPaise: effectiveBudget,
+      remainingBudgetPaise: effectiveBudget === null ? null : effectiveBudget - pricingForBudget.totalPaise,
+    },
     restaurant,
     eta,
     items: items.map((i) => ({
@@ -88,13 +102,29 @@ export async function cartView(db: Db, userId: string) {
   };
 }
 
-function assertWithinBudget(ctx: UserContext, totalPaise: number): void {
-  if (ctx.budgetPaise !== null && totalPaise > ctx.budgetPaise) {
-    throw conflict("BUDGET_EXCEEDED", "Cart total exceeds your budget", {
-      totalPaise,
-      budgetPaise: ctx.budgetPaise,
-    });
+/**
+ * Effective ceiling = min(profile budget, persisted cart ceiling, request budget).
+ * A request budget can only tighten; the cart ceiling persists across calls so a
+ * later tool call cannot silently discard a previously established lower limit.
+ */
+export function effectiveCartBudgetPaise(
+  ctx: UserContext,
+  cartCeilingPaise: number | null | undefined,
+  requestBudgetPaise?: number | null,
+): number | null {
+  return effectiveBudgetPaise(effectiveBudgetPaise(ctx.budgetPaise, cartCeilingPaise ?? null), requestBudgetPaise ?? null);
+}
+
+function assertWithinBudget(ctx: UserContext, totalPaise: number, cartCeilingPaise?: number | null, requestBudgetPaise?: number | null): void {
+  const budgetPaise = effectiveCartBudgetPaise(ctx, cartCeilingPaise, requestBudgetPaise);
+  if (budgetPaise !== null && totalPaise > budgetPaise) {
+    throw conflict("BUDGET_EXCEEDED", "Cart total exceeds your budget", { totalPaise, budgetPaise });
   }
+}
+
+function mergedCeiling(existing: number | null, request?: number | null): number | null {
+  if (request === null || request === undefined) return existing;
+  return existing === null ? request : Math.min(existing, request);
 }
 
 async function loadDishOr404(exec: Executor, dishId: string): Promise<DishRow> {
@@ -109,7 +139,7 @@ async function assertRestaurantOpen(exec: Executor, restaurantId: string): Promi
   if (!restaurant.isOpen) throw conflict("RESTAURANT_CLOSED", "Restaurant is closed", { restaurantId });
 }
 
-export async function addCartItem(db: Db, userId: string, input: { dishId: string; quantity: number }) {
+export async function addCartItem(db: Db, userId: string, input: { dishId: string; quantity: number; budgetPaise?: number | null }) {
   try {
     validateQuantity(input.quantity);
   } catch {
@@ -144,7 +174,7 @@ export async function addCartItem(db: Db, userId: string, input: { dishId: strin
         : { unitPricePaise: i.unitPricePaise, quantity: i.quantity },
     );
     if (!existingLine) hypothetical.push({ unitPricePaise: dish.pricePaise, quantity: input.quantity });
-    assertWithinBudget(ctx, pricingBreakdown(hypothetical).totalPaise);
+    assertWithinBudget(ctx, pricingBreakdown(hypothetical).totalPaise, cart.budgetCeilingPaise, input.budgetPaise);
 
     if (existingLine) {
       await tx
@@ -161,13 +191,18 @@ export async function addCartItem(db: Db, userId: string, input: { dishId: strin
     }
     await tx
       .update(carts)
-      .set({ restaurantId: dish.restaurantId, version: cart.version + 1, updatedAt: new Date() })
+      .set({
+        restaurantId: dish.restaurantId,
+        budgetCeilingPaise: mergedCeiling(cart.budgetCeilingPaise, input.budgetPaise),
+        version: cart.version + 1,
+        updatedAt: new Date(),
+      })
       .where(eq(carts.id, cart.id));
   });
   return cartView(db, userId);
 }
 
-export async function setCartItemQuantity(db: Db, userId: string, dishId: string, quantity: number) {
+export async function setCartItemQuantity(db: Db, userId: string, dishId: string, quantity: number, budgetPaise?: number | null) {
   if (!Number.isInteger(quantity) || quantity < 0 || quantity > 99) {
     throw unprocessable("INVALID_QUANTITY", "Quantity must be an integer between 0 and 99", { quantity });
   }
@@ -189,13 +224,16 @@ export async function setCartItemQuantity(db: Db, userId: string, dishId: string
           ? { unitPricePaise: i.unitPricePaise, quantity }
           : { unitPricePaise: i.unitPricePaise, quantity: i.quantity },
       );
-      assertWithinBudget(ctx, pricingBreakdown(hypothetical).totalPaise);
+      assertWithinBudget(ctx, pricingBreakdown(hypothetical).totalPaise, cart.budgetCeilingPaise, budgetPaise);
       await tx
         .update(cartItems)
         .set({ quantity, updatedAt: new Date() })
         .where(and(eq(cartItems.cartId, cart.id), eq(cartItems.dishId, dishId)));
     }
-    await tx.update(carts).set({ version: cart.version + 1, updatedAt: new Date() }).where(eq(carts.id, cart.id));
+    await tx
+      .update(carts)
+      .set({ budgetCeilingPaise: mergedCeiling(cart.budgetCeilingPaise, budgetPaise), version: cart.version + 1, updatedAt: new Date() })
+      .where(eq(carts.id, cart.id));
   });
   return cartView(db, userId);
 }

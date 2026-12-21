@@ -5,7 +5,7 @@ import {
   previewOrderSchema, searchQuerySchema, setQuantitySchema,
 } from "@tg/contracts";
 import type { Db } from "@tg/database";
-import { authenticateBearer } from "../auth.js";
+import { assertCookieCsrf, resolveIdentity } from "../auth-context.js";
 import { CommerceError } from "./errors.js";
 import { getMenu, searchRestaurants } from "./catalogue.js";
 import { addCartItem, cartView, clearCart, removeCartItem, setCartItemQuantity } from "./cart.js";
@@ -22,10 +22,11 @@ const paginationQuery = z.object({
 
 export function registerCommerceRoutes(app: FastifyInstance, db: Db): void {
   async function requireAuth(req: FastifyRequest): Promise<string> {
-    const userId = await authenticateBearer(db, req.headers.authorization);
-    if (!userId) throw new CommerceError("UNAUTHORIZED", 401, "Authentication required");
-    req.userId = userId;
-    return userId;
+    const identity = await resolveIdentity(db, req);
+    if (!identity) throw new CommerceError("UNAUTHORIZED", 401, "Authentication required");
+    assertCookieCsrf(req, identity.via);
+    req.userId = identity.userId;
+    return identity.userId;
   }
 
   app.get("/api/restaurants", async (req) => {
@@ -44,7 +45,7 @@ export function registerCommerceRoutes(app: FastifyInstance, db: Db): void {
   app.post("/api/cart/items", { config: { rateLimit: { max: 120, timeWindow: "1 minute" } } }, async (req, reply) => {
     const userId = await requireAuth(req);
     const body = addCartItemSchema.parse(req.body);
-    const view = await addCartItem(db, userId, body);
+    const view = await addCartItem(db, userId, { ...body, budgetPaise: body.budget !== undefined ? body.budget * 100 : null });
     return reply.status(201).send(view);
   });
 
@@ -52,7 +53,7 @@ export function registerCommerceRoutes(app: FastifyInstance, db: Db): void {
     const userId = await requireAuth(req);
     const { dishId } = dishParam.parse(req.params);
     const body = setQuantitySchema.parse(req.body);
-    return setCartItemQuantity(db, userId, dishId, body.quantity);
+    return setCartItemQuantity(db, userId, dishId, body.quantity, body.budget !== undefined ? body.budget * 100 : null);
   });
 
   app.delete("/api/cart/items/:dishId", async (req) => {

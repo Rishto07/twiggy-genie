@@ -139,10 +139,17 @@ export const addCartItemSchema = z
   .object({
     dishId: z.string().regex(/^D\d+$/, "Invalid dish id"),
     quantity: z.number().int().min(1).max(99).default(1),
+    // Optional stricter ceiling in rupees; persisted on the cart (tighten-only).
+    budget: z.number().int().positive().max(1_000_000).optional(),
   })
   .strict();
 
-export const setQuantitySchema = z.object({ quantity: z.number().int().min(0).max(99) }).strict();
+export const setQuantitySchema = z
+  .object({
+    quantity: z.number().int().min(0).max(99),
+    budget: z.number().int().positive().max(1_000_000).optional(),
+  })
+  .strict();
 
 export const previewOrderSchema = z
   .object({

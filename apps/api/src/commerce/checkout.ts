@@ -43,7 +43,11 @@ async function loadCheckoutState(db: Db, userId: string) {
 
 export async function previewOrder(db: Db, userId: string, input: { budget?: number }) {
   const { ctx, cart, items, restaurant, pricing, eta } = await loadCheckoutState(db, userId);
-  const budgetPaise = effectiveBudgetPaise(ctx.budgetPaise, input.budget !== undefined ? input.budget * 100 : null);
+  const requestBudgetPaise = input.budget !== undefined ? input.budget * 100 : null;
+  const budgetPaise = effectiveBudgetPaise(
+    effectiveBudgetPaise(ctx.budgetPaise, cart.budgetCeilingPaise),
+    requestBudgetPaise,
+  );
   if (budgetPaise !== null && pricing.totalPaise > budgetPaise) {
     throw conflict("BUDGET_EXCEEDED", "Order total exceeds budget", { totalPaise: pricing.totalPaise, budgetPaise });
   }
@@ -66,6 +70,13 @@ export async function previewOrder(db: Db, userId: string, input: { budget?: num
     })
     .returning();
   if (!confirmation) throw new Error("Could not create confirmation");
+  // Persist a tighten-only request ceiling on the cart so later calls cannot discard it.
+  if (requestBudgetPaise !== null) {
+    const merged = cart.budgetCeilingPaise === null ? requestBudgetPaise : Math.min(cart.budgetCeilingPaise, requestBudgetPaise);
+    if (merged !== cart.budgetCeilingPaise) {
+      await db.update(carts).set({ budgetCeilingPaise: merged, updatedAt: new Date() }).where(eq(carts.id, cart.id));
+    }
+  }
   return {
     confirmationId: confirmation.id,
     confirmationToken: token,
@@ -182,6 +193,12 @@ export async function placeOrder(db: Db, userId: string, token: string) {
       throw conflict("BUDGET_EXCEEDED", "Order total exceeds budget", {
         totalPaise: pricing.totalPaise,
         budgetPaise: confirmation.budgetPaise,
+      });
+    }
+    if (cart.budgetCeilingPaise !== null && pricing.totalPaise > cart.budgetCeilingPaise) {
+      throw conflict("BUDGET_EXCEEDED", "Order total exceeds the cart budget ceiling", {
+        totalPaise: pricing.totalPaise,
+        budgetPaise: cart.budgetCeilingPaise,
       });
     }
     if (confirmation.requiresHighValue && !confirmation.highValueConfirmedAt) {

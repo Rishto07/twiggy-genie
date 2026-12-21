@@ -162,6 +162,7 @@ const addToCartInput = z
     operation: z.enum(["add", "set_quantity", "remove", "clear"]).default("add").describe("add (default) increments quantity; clear empties the cart and must be explicit"),
     dish_id: z.string().regex(/^D\d+$/, "dish_id must be an original dataset id like D0001").optional(),
     quantity: z.number().int().min(0).max(99).optional(),
+    budget: z.number().int().positive().max(1_000_000).optional().describe("Optional stricter total ceiling in rupees; persisted on the cart (tighten-only), never raises the profile budget"),
   })
   .superRefine((v, ctx) => {
     if (v.operation === "add") {
@@ -211,14 +212,6 @@ const cancelInput = z.object({
 
 export function createMcpServer(db: Db, userId: string): McpServer {
   const server = new McpServer({ name: "twiggy-genie", version: "0.2.0" });
-
-  async function budgetFields(totalPaise: number) {
-    const ctx = await getUserContext(db, userId);
-    return {
-      effectiveBudgetPaise: ctx.budgetPaise,
-      remainingBudgetPaise: ctx.budgetPaise === null ? null : ctx.budgetPaise - totalPaise,
-    };
-  }
 
   server.registerTool(
     "search_restaurants",
@@ -315,20 +308,20 @@ export function createMcpServer(db: Db, userId: string): McpServer {
             view = await clearCart(db, userId);
             break;
           case "set_quantity":
-            view = await setCartItemQuantity(db, userId, args.dish_id as string, args.quantity as number);
+            view = await setCartItemQuantity(db, userId, args.dish_id as string, args.quantity as number, args.budget !== undefined ? args.budget * 100 : null);
             break;
           case "remove":
             view = await removeCartItem(db, userId, args.dish_id as string);
             break;
           default:
-            view = await addCartItem(db, userId, { dishId: args.dish_id as string, quantity: args.quantity ?? 1 });
+            view = await addCartItem(db, userId, { dishId: args.dish_id as string, quantity: args.quantity ?? 1, budgetPaise: args.budget !== undefined ? args.budget * 100 : null });
         }
-        const budget = await budgetFields(view.pricing.totalPaise);
         return {
           ...view,
           operation: args.operation,
           safetyStatus: "passed",
-          ...budget,
+          effectiveBudgetPaise: view.budget.effectiveBudgetPaise,
+          remainingBudgetPaise: view.budget.remainingBudgetPaise,
         } as unknown as Record<string, unknown>;
       }),
   );
@@ -363,9 +356,14 @@ export function createMcpServer(db: Db, userId: string): McpServer {
             return compat ? { ...item, dietCompatible: compat.dietCompatible, allergenSafe: compat.allergenSafe, suitable: compat.suitable } : item;
           });
         }
-        const budget = await budgetFields(view.pricing.totalPaise);
         const checkoutEligible = items.length > 0 && ((view.restaurant as { available?: boolean } | null)?.available ?? true);
-        return { ...view, items, checkoutEligible, ...budget } as unknown as Record<string, unknown>;
+        return {
+          ...view,
+          items,
+          checkoutEligible,
+          effectiveBudgetPaise: view.budget.effectiveBudgetPaise,
+          remainingBudgetPaise: view.budget.remainingBudgetPaise,
+        } as unknown as Record<string, unknown>;
       }),
   );
 
