@@ -9,10 +9,13 @@ import {
   profileUpdateSchema, registerSchema,
 } from "@tg/contracts";
 import { addresses, authTokens, profiles, userAllergens, users, type Db } from "@tg/database";
-import { authenticateBearer, hashPassword, hashToken, issueToken, verifyPassword } from "./auth.js";
+import { hashPassword, hashToken, issueToken, verifyPassword } from "./auth.js";
+import { assertCookieCsrf, clearSessionCookie, resolveIdentity, setSessionCookie } from "./auth-context.js";
 import { CommerceError } from "./commerce/errors.js";
 import { registerCommerceRoutes } from "./commerce/routes.js";
 import { registerMcpRoute } from "./mcp/routes.js";
+import { registerGenieRoutes } from "./genie/routes.js";
+import type { LlmProvider } from "./genie/provider.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -73,13 +76,21 @@ async function saveProfile(
   });
 }
 
-export async function buildApp(db: Db): Promise<FastifyInstance> {
+export interface BuildAppOptions {
+  /** Test-only deterministic provider injection; production resolves from env per turn. */
+  llmProvider?: LlmProvider | null;
+  mcpBaseUrl?: string;
+}
+
+export async function buildApp(db: Db, opts: BuildAppOptions = {}): Promise<FastifyInstance> {
   const app = Fastify({ logger: process.env.NODE_ENV === "test" ? false : { level: "warn" } });
   const allowedOrigins = (process.env.CORS_ORIGINS ?? "http://127.0.0.1:3000,http://localhost:3000")
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
   await app.register(cors, {
+    credentials: true,
+    methods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     origin: (origin, cb) => {
       if (!origin || allowedOrigins.includes(origin)) cb(null, true);
       else cb(new Error("Origin not allowed"), false);
@@ -111,10 +122,11 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
   });
 
   async function requireAuth(req: FastifyRequest): Promise<string> {
-    const userId = await authenticateBearer(db, req.headers.authorization);
-    if (!userId) throw new HttpError(401, "UNAUTHORIZED", "Authentication required");
-    req.userId = userId;
-    return userId;
+    const identity = await resolveIdentity(db, req);
+    if (!identity) throw new HttpError(401, "UNAUTHORIZED", "Authentication required");
+    assertCookieCsrf(req, identity.via);
+    req.userId = identity.userId;
+    return identity.userId;
   }
 
   app.get("/api/health", async (_req, reply) => {
@@ -141,6 +153,7 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
       allergens: body.allergens ?? [],
     });
     const token = await issueToken(db, user.id, "session", SESSION_TTL_MS);
+    setSessionCookie(reply, token);
     return reply.status(201).send({ token, user: { id: user.id, email: user.email } });
   });
 
@@ -151,14 +164,21 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
       throw new HttpError(401, "INVALID_CREDENTIALS", "Invalid email or password");
     }
     const token = await issueToken(db, user.id, "session", SESSION_TTL_MS);
+    setSessionCookie(reply, token);
     return reply.send({ token, user: { id: user.id, email: user.email } });
   });
 
   app.post("/api/auth/logout", async (req, reply) => {
-    const userId = await requireAuth(req);
-    const token = req.headers.authorization?.replace(/^Bearer\s+/i, "") ?? "";
-    await db.update(authTokens).set({ revokedAt: new Date() })
-      .where(and(eq(authTokens.tokenHash, hashToken(token)), eq(authTokens.userId, userId)));
+    const identity = await resolveIdentity(db, req);
+    if (!identity) throw new HttpError(401, "UNAUTHORIZED", "Authentication required");
+    assertCookieCsrf(req, identity.via);
+    req.userId = identity.userId;
+    const token = identity.rawToken ?? "";
+    if (token) {
+      await db.update(authTokens).set({ revokedAt: new Date() })
+        .where(and(eq(authTokens.tokenHash, hashToken(token)), eq(authTokens.userId, identity.userId)));
+    }
+    clearSessionCookie(reply);
     return reply.send({ ok: true });
   });
 
@@ -249,5 +269,6 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
 
   registerCommerceRoutes(app, db);
   registerMcpRoute(app, db, allowedOrigins);
+  registerGenieRoutes(app, db, { provider: opts.llmProvider, mcpBaseUrl: opts.mcpBaseUrl });
   return app;
 }
