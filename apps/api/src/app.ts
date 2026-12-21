@@ -12,6 +12,7 @@ import { addresses, authTokens, profiles, userAllergens, users, type Db } from "
 import { authenticateBearer, hashPassword, hashToken, issueToken, verifyPassword } from "./auth.js";
 import { CommerceError } from "./commerce/errors.js";
 import { registerCommerceRoutes } from "./commerce/routes.js";
+import { registerMcpRoute } from "./mcp/routes.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -247,5 +248,6 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
   void allergensSchema; void citySchema; void dietSchema;
 
   registerCommerceRoutes(app, db);
+  registerMcpRoute(app, db, allowedOrigins);
   return app;
 }

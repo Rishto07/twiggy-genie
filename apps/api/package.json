@@ -12,6 +12,7 @@
   "dependencies": {
     "@fastify/cors": "^11.0.0",
     "@fastify/rate-limit": "^10.2.1",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "@tg/config": "workspace:*",
     "@tg/contracts": "workspace:*",
     "@tg/database": "workspace:*",
