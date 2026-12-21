@@ -63,3 +63,9 @@ ul.clean { list-style: none; padding: 0; display: grid; gap: .6rem; }
   .genie-layout { grid-template-columns: 1fr; }
   .genie-side, .genie-cart { position: static; }
 }
+@media (max-width: 640px) {
+  .topbar { flex-wrap: wrap; gap: .5rem; padding: .75rem 1rem; }
+  .topbar nav { flex-wrap: wrap; gap: .35rem 1rem; font-size: .9rem; }
+  main { padding: 1.5rem 1rem 3rem; }
+  h1 { font-size: clamp(1.6rem, 8vw, 2.2rem); }
+}
