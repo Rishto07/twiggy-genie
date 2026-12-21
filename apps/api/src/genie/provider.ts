@@ -103,7 +103,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
       const text = await res.text().catch(() => "");
       const retryAfter = Number(res.headers.get("retry-after") ?? 0);
       const err = new LlmProviderError(res.status, `LLM provider returned ${res.status}`);
-      (err as LlmProviderError & { retryAfterMs?: number }).retryAfterMs = Number.isFinite(retryAfter) ? Math.min(retryAfter * 1000, 5000) : 0;
+      (err as LlmProviderError & { retryAfterMs?: number }).retryAfterMs = Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter * 1000, 60000) : 0;
       (err as LlmProviderError & { bodySnippet?: string }).bodySnippet = text.slice(0, 200);
       throw err;
     }
@@ -175,12 +175,14 @@ export class OpenAiCompatibleProvider implements LlmProvider {
   }
 
   async complete(req: LlmCompleteRequest): Promise<LlmResult> {
+    const maxTokens = Number(process.env.LLM_MAX_OUTPUT_TOKENS ?? 1024);
     const body: Record<string, unknown> = {
       model: this.model,
       messages: req.messages,
       tools: req.tools,
       tool_choice: "auto",
       stream: true,
+      max_tokens: Number.isFinite(maxTokens) && maxTokens > 0 ? maxTokens : 1024,
     };
     if (this.name === "openai" || this.name === "openrouter" || this.name === "gemini") {
       body.stream_options = { include_usage: true };
@@ -192,9 +194,13 @@ export class OpenAiCompatibleProvider implements LlmProvider {
       } catch (error) {
         lastError = error;
         const status = error instanceof LlmProviderError ? error.status : 0;
-        const retryable = status === 429 || status === 0 || status >= 500;
+        // 413 is a per-minute token-quota rejection on some providers (e.g. Groq free
+        // tier), so it is retried like 429 after a wait; truly-too-large requests
+        // simply fail again and surface as LLM_PROVIDER_ERROR.
+        const retryable = status === 429 || status === 413 || status === 0 || status >= 500;
         if (!retryable || attempt === this.maxRetries || req.signal.aborted) break;
-        const wait = Math.min((error as { retryAfterMs?: number }).retryAfterMs ?? 500 * 2 ** attempt, 5000);
+        const backoff = Math.min(2000 * 2 ** attempt, 30000);
+        const wait = Math.max((error as { retryAfterMs?: number }).retryAfterMs ?? 0, backoff) + Math.floor(Math.random() * 500);
         await new Promise((r) => setTimeout(r, wait));
       }
     }

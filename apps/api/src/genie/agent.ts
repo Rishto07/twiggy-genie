@@ -1,10 +1,10 @@
 import { and, asc, desc, eq, sql } from "drizzle-orm";
-import { conversations, conversationMessages, orders, type Db } from "@tg/database";
+import { conversations, conversationMessages, orders, restaurants, type Db } from "@tg/database";
 import { McpToolError, TwiggyMcpClient } from "../mcp/client.js";
 import { createProviderFromEnv, LlmConfigError, LlmProviderError, type LlmMessage, type LlmProvider, type LlmUsage } from "./provider.js";
 import {
   applyBudgetMention, classifyPendingReply, emptyRequestConstraints, emptyState, extractBudgetMention,
-  hasDanglingReference, mergeRequestConstraints, stricterRequestDiet, SYSTEM_PROMPT,
+  hasDanglingReference, isVagueFoodRequest, mergeRequestConstraints, stricterRequestDiet, SYSTEM_PROMPT,
   type CheckoutState, type GenieState, type ToolJournalEntry,
 } from "./policy.js";
 import { decryptSecret, encryptSecret } from "./crypto.js";
@@ -127,6 +127,77 @@ function summarizeToolResult(name: string, result: Record<string, unknown>): str
     return order?.status;
   }
   return undefined;
+}
+
+const MAX_TOOL_MESSAGE_CHARS = 6000;
+
+/**
+ * Compact an MCP tool result to the facts the model needs. Raw search results
+ * (≈9k tokens for one city) exceed small per-minute token quotas and waste
+ * context; the authoritative full data stays in the database and the tool trace.
+ */
+function compactForModel(name: string, result: Record<string, unknown>): Record<string, unknown> {
+  const compactDish = (d: Record<string, unknown>) => ({
+    id: d.id, name: d.name, price: d.price, vegType: d.vegType, jainFriendly: d.jainFriendly,
+    spiceLevel: d.spiceLevel, allergens: d.allergens, suitable: d.suitable, ...(d.suitable === false ? { rejectionReasons: d.rejectionReasons } : {}),
+  });
+  let out: Record<string, unknown>;
+  if (name === "search_restaurants") {
+    const restaurants = (result.restaurants as Record<string, unknown>[] | undefined) ?? [];
+    out = {
+      pagination: result.pagination,
+      note: "Dishes per restaurant are truncated for context; call get_menu for the full list.",
+      restaurants: restaurants.map((r) => ({
+        id: r.id, name: r.name, cuisine: r.cuisine, rating: r.rating, available: r.available, etaMinutes: r.etaMinutes,
+        dishes: ((r.dishes as Record<string, unknown>[] | undefined) ?? []).slice(0, 5).map(compactDish),
+      })),
+    };
+  } else if (name === "get_menu") {
+    const restaurant = (result.restaurant as Record<string, unknown> | undefined) ?? {};
+    out = {
+      restaurant: { id: restaurant.id, name: restaurant.name, cuisine: restaurant.cuisine, rating: restaurant.rating, available: restaurant.available, etaMinutes: restaurant.etaMinutes },
+      dishes: ((result.dishes as Record<string, unknown>[] | undefined) ?? []).slice(0, 40).map(compactDish),
+    };
+  } else if (name === "add_to_cart" || name === "view_cart") {
+    const cart = result.cart as Record<string, unknown> | null | undefined;
+    const restaurant = result.restaurant as Record<string, unknown> | null | undefined;
+    const eta = result.eta as Record<string, unknown> | null | undefined;
+    out = {
+      cart: cart ? { version: cart.version, budgetCeilingPaise: cart.budgetCeilingPaise } : null,
+      restaurant: restaurant ? { id: restaurant.id, name: restaurant.name } : null,
+      etaMinutes: eta?.etaMinutes ?? null,
+      items: ((result.items as Record<string, unknown>[] | undefined) ?? []).map((i) => ({ dishId: i.dishId, name: i.name, quantity: i.quantity, unitPricePaise: i.unitPricePaise, lineTotalPaise: i.lineTotalPaise })),
+      pricing: result.pricing,
+      budget: result.budget,
+    };
+  } else if (name === "preview_order") {
+    const restaurant = result.restaurant as Record<string, unknown> | undefined;
+    out = {
+      cartVersion: result.cartVersion,
+      expiresAt: result.expiresAt,
+      restaurant: restaurant ? { id: restaurant.id, name: restaurant.name } : null,
+      etaMinutes: (result.eta as Record<string, unknown> | undefined)?.etaMinutes ?? null,
+      delivery: (result.delivery as Record<string, unknown> | undefined)?.type,
+      items: ((result.items as Record<string, unknown>[] | undefined) ?? []).map((i) => ({ dishId: i.dishId, name: i.name, quantity: i.quantity, lineTotalPaise: i.lineTotalPaise })),
+      pricing: result.pricing,
+      requiresHighValueConfirmation: result.requiresHighValueConfirmation,
+      confirmationPrepared: true,
+      ...(result.etaViolation ? { etaViolation: result.etaViolation } : {}),
+    };
+  } else if (name === "track_order" || name === "cancel_order") {
+    const order = (result.order as Record<string, unknown> | undefined) ?? {};
+    out = {
+      order: { id: order.id, status: order.status, totalPaise: order.totalPaise, expectedDeliveryAt: order.expectedDeliveryAt, simulator: order.simulator },
+      history: ((result.history as Record<string, unknown>[] | undefined) ?? []).map((h) => h.status),
+      nextStage: result.nextStage,
+      cancellable: result.cancellable,
+    };
+  } else {
+    out = result;
+  }
+  const serialized = JSON.stringify(out);
+  if (serialized.length <= MAX_TOOL_MESSAGE_CHARS) return out;
+  return { truncated: true, note: "Result was truncated for context limits; use the tool trace or ask for a narrower query.", excerpt: serialized.slice(0, MAX_TOOL_MESSAGE_CHARS - 200) };
 }
 
 function extractRecommendations(name: string, result: Record<string, unknown>): { id: string; name: string; pricePaise: number; restaurantId: string }[] | null {
@@ -372,6 +443,19 @@ export async function runAgentTurn(
     }
 
     // ---- Deterministic ambiguity guards ----
+    if (hasDanglingReference(userText) || /\b(something|anything|whatever|nice)\b/i.test(userText)) {
+      const cartView = (await callMcp("view_cart", {}).catch(() => ({}))) as { items?: unknown[] };
+      const emptyCart = (cartView.items?.length ?? 0) === 0;
+      if (emptyCart && isVagueFoodRequest(userText, (await db.selectDistinct({ cuisine: restaurants.cuisine }).from(restaurants)).map((r) => r.cuisine))) {
+        const question =
+          "Happy to help! What sounds good? Tell me a cuisine or dish (e.g. biryani, South Indian, noodles), a budget, or a dietary preference and I'll find options that fit your profile.";
+        await persistMessage(db, conversationId, "assistant", question);
+        await saveState({ pendingClarification: { question, kind: "vague_request" }, lastToolJournal: journal });
+        await emit({ type: "clarification_required", question, kind: "vague_request" });
+        await emit({ type: "message_completed", conversationId });
+        return { assistantText: question };
+      }
+    }
     if (hasDanglingReference(userText)) {
       const cartView = (await callMcp("view_cart", {}).catch(() => ({}))) as { items?: unknown[] };
       const itemCount = Array.isArray(cartView.items) ? cartView.items.length : 0;
@@ -484,7 +568,16 @@ export async function runAgentTurn(
       .where(eq(conversationMessages.conversationId, conversationId))
       .orderBy(asc(conversationMessages.createdAt))
       .limit(40);
-    const boundedHistory = historyRows.slice(-24).filter((m) => m.role === "user" || m.role === "assistant");
+    // Bound context by characters as well as count: newest messages are kept whole,
+    // older ones are dropped entirely rather than truncated mid-sentence.
+    const CONTEXT_CHAR_BUDGET = 12000;
+    const boundedHistory: typeof historyRows = [];
+    let historyChars = 0;
+    for (const row of [...historyRows.slice(-24)].reverse().filter((m) => m.role === "user" || m.role === "assistant")) {
+      historyChars += row.content.length;
+      if (historyChars > CONTEXT_CHAR_BUDGET) break;
+      boundedHistory.unshift(row);
+    }
     const contextMessage: LlmMessage = {
       role: "user",
       content:
@@ -541,7 +634,7 @@ export async function runAgentTurn(
         }
         toolCallCount++;
         const toolResult = await dispatchTool(tc.name, tc.args);
-        messages.push({ role: "tool", tool_call_id: tc.id, name: tc.name, content: JSON.stringify(toolResult) });
+        messages.push({ role: "tool", tool_call_id: tc.id, name: tc.name, content: JSON.stringify(compactForModel(tc.name, toolResult)) });
       }
     }
 

@@ -69,6 +69,26 @@ export function isClearAffirmative(text: string): boolean {
   return /^(yes|yeah|yep|yup|sure|ok|okay|confirm( the( high-value)? order| this order| it)?|confirmed|place (it|this order|the order)|order (it|this)|go ahead|proceed|please confirm( the( high-value)? order)?|yes please( confirm)?|yes,? confirm( the( high-value)? order)?)$/.test(normalized);
 }
 
+const FOOD_LEXICON = [
+  "lunch", "dinner", "breakfast", "snack", "meal", "dessert", "biryani", "dosa", "curry", "noodles",
+  "rice", "paneer", "chicken", "idli", "chaat", "kebab", "thali", "soup", "salad", "burger", "pizza",
+  "sandwich", "coffee", "tea", "sweet", "spicy", "mild", "south indian", "north indian", "chinese",
+  "street food", "healthy", "seafood", "jain", "vegetarian", "nonveg", "egg", "food", "eat", "hungry",
+];
+const CONSTRAINT_WORDS = /\b(under|below|within|budget|₹|rs\.?|inr|allerg|minutes|min|spice|spicy|mild|jain|veg|vegetarian|nonveg|eggetarian|protein|less|more)\b/i;
+
+/**
+ * Objective vagueness: "something nice" names no dish, cuisine, food, budget,
+ * diet or other constraint, and the cart is empty. Asks one focused question.
+ */
+export function isVagueFoodRequest(text: string, knownCuisines: readonly string[] = []): boolean {
+  const t = text.toLowerCase();
+  if (!/\b(something|anything|whatever|nice|good|surprise me|you (pick|choose)|some food)\b/.test(t)) return false;
+  if (CONSTRAINT_WORDS.test(t) || extractRequestAllergens(t).length > 0) return false;
+  const lexicon = [...FOOD_LEXICON, ...knownCuisines.map((c) => c.toLowerCase())];
+  return !lexicon.some((word) => t.includes(word));
+}
+
 /** References like "make it two" / "add that" with nothing to refer to. */
 const DANGLING_REF_RE = /\b(make it (two|three|double)|add (that|it|one)|swap it|replace it|remove it|order that|second one|first one)\b/i;
 export function hasDanglingReference(text: string): boolean {

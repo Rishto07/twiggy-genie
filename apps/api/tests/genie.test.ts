@@ -476,8 +476,10 @@ describe("request-constraint persistence (Phase 05 §8)", () => {
       { text: "Vegetarian options." },
     );
     await sendMessage(token, convId, "I want vegetarian food only, mild, within 20 minutes");
-    const toolResultsText = (mock.requests[1] ?? []).filter((m) => m.role === "tool").map((m) => String(m.content ?? "")).join(" ");
-    expect(toolResultsText).toContain('"diet":"veg"');
+    const secondReq = mock.requests[1] ?? [];
+    const ctx = secondReq.find((m) => typeof m.content === "string" && m.content.startsWith("[Authoritative server context"));
+    expect(String(ctx?.content)).toContain("diet=veg");
+    const toolResultsText = secondReq.filter((m) => m.role === "tool").map((m) => String(m.content ?? "")).join(" ");
     expect(toolResultsText).not.toContain("Chicken Feast");
     const detail = (await (await fetch(`${baseUrl}/api/conversations/${convId}`, { headers: authH(token) })).json()) as {
       state: { requestConstraints: { diet: string; maxEtaMinutes: number; spiceMax: number } };
