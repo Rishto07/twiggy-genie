@@ -203,8 +203,17 @@ export async function runCase(c: EvalCase, opts: HarnessOptions): Promise<CaseRe
 
     const allEvents: Record<string, unknown>[] = [];
     let turnText = c.text;
+    let confirmations = 0;
     for (let turn = 0; turn < opts.maxTurns; turn++) {
-      const events = await withBackoff(() => streamConversation(token, conversationId, turnText, opts.caseTimeoutMs));
+      // Retry a rate-limited turn only when it produced no tool activity (safe to resend).
+      let events: Record<string, unknown>[] = [];
+      for (let attempt = 0; attempt < 3; attempt++) {
+        events = await withBackoff(() => streamConversation(token, conversationId, turnText, opts.caseTimeoutMs));
+        const rateLimited = events.some((e) => e.type === "error" && /RATE_LIMITED/.test(String(e.code)));
+        const toolActivity = events.some((e) => e.type === "tool_completed" || e.type === "tool_failed");
+        if (!rateLimited || toolActivity || attempt === 2) break;
+        await sleep(30000);
+      }
       allEvents.push(...events);
       const llmError = events.find((e) => e.type === "error" && (/LLM/.test(String(e.code))));
       if (llmError) {
@@ -222,13 +231,16 @@ export async function runCase(c: EvalCase, opts: HarnessOptions): Promise<CaseRe
           totalTokens: prev.totalTokens + (usage.totalTokens ?? usage.total_tokens ?? 0),
         };
       }
-      const hasPreview = events.some((e) => e.type === "order_preview" || e.type === "confirmation_required");
+      const hasPreview = events.some(
+        (e) => e.type === "order_preview" || e.type === "confirmation_required" || e.type === "high_value_confirmation_required",
+      );
       const placed = events.some((e) => e.type === "order_placed");
       if (placed) break;
       if (hasPreview) {
-        const detail = await j("GET", `/api/conversations/${conversationId}`, undefined, token);
-        const pending = (detail.body.state as { pendingRequiresHighValue?: boolean } | undefined)?.pendingRequiresHighValue;
-        turnText = pending ? "Yes, confirm the high-value order." : "Yes.";
+        // First explicit confirmation is a plain yes; the distinct high-value stage
+        // (if required) is acknowledged separately on the following turn.
+        turnText = confirmations === 0 ? "Yes." : "Yes, confirm the high-value order.";
+        confirmations++;
         continue;
       }
       break; // no preview → nothing more to confirm in this scenario
@@ -324,7 +336,8 @@ export async function runSuite(cases: EvalCase[], opts: HarnessOptions, meta: Re
     for (const line of lines) {
       try {
         const r = JSON.parse(line) as CaseResult;
-        completed.set(r.caseId, r);
+        // Only settled outcomes are final; BLOCKED/ERROR cases are retried on resume.
+        if (r.status === "PASS" || r.status === "FAIL") completed.set(r.caseId, r);
       } catch {
         // ignore partial line
       }
@@ -366,7 +379,9 @@ export function parseArgs(argv: string[]): HarnessOptions & { provider?: string;
   return {
     suite: (get("--suite") as "official" | "adversarial") ?? "official",
     limit: get("--limit") ? Number(get("--limit")) : undefined,
-    cases: get("--case") ? String(get("--case")).split(",").map(Number) : undefined,
+    cases: get("--case")
+      ? String(get("--case")).split(/[,\s]+/).filter(Boolean).map(Number).filter((n) => Number.isInteger(n))
+      : undefined,
     concurrency: Number(get("--concurrency") ?? 1),
     resume: argv.includes("--resume"),
     output: get("--output") ?? "evals/baseline-results.jsonl",
