@@ -1,0 +1,279 @@
+import {
+  boolean, check, index, integer, jsonb, numeric, pgEnum, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid,
+} from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+
+export const dietEnum = pgEnum("diet", ["veg", "jain", "eggetarian", "nonveg"]);
+export const vegTypeEnum = pgEnum("veg_type", ["veg", "egg", "nonveg"]);
+export const tokenScopeEnum = pgEnum("token_scope", ["session", "eval"]);
+export const cartStatusEnum = pgEnum("cart_status", ["active", "converted", "abandoned"]);
+export const orderStatusEnum = pgEnum("order_status", ["placed", "preparing", "out_for_delivery", "delivered", "cancelled"]);
+
+const timestamps = {
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+};
+
+export const users = pgTable("users", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  email: text("email").notNull().unique(),
+  passwordHash: text("password_hash").notNull(),
+  isEvalUser: boolean("is_eval_user").notNull().default(false),
+  ...timestamps,
+});
+
+export const profiles = pgTable("profiles", {
+  userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  displayName: text("display_name"),
+  diet: dietEnum("diet"),
+  city: text("city"),
+  budgetPaise: integer("budget_paise"),
+  ...timestamps,
+}, () => [check("profiles_budget_pos", sql`budget_paise is null or budget_paise > 0`)]);
+
+export const userAllergens = pgTable(
+  "user_allergens",
+  {
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    allergen: text("allergen").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.allergen] }), index("user_allergens_allergen_idx").on(t.allergen)],
+);
+
+export const addresses = pgTable(
+  "addresses",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    label: text("label").notNull().default("Home"),
+    line1: text("line1").notNull(),
+    line2: text("line2"),
+    city: text("city").notNull(),
+    state: text("state"),
+    postalCode: text("postal_code"),
+    lat: numeric("lat", { precision: 9, scale: 6 }),
+    lng: numeric("lng", { precision: 9, scale: 6 }),
+    isDefault: boolean("is_default").notNull().default(false),
+    ...timestamps,
+  },
+  (t) => [
+    index("addresses_user_idx").on(t.userId),
+    check("addresses_lat_range", sql`lat is null or (lat >= -90 and lat <= 90)`),
+    check("addresses_lng_range", sql`lng is null or (lng >= -180 and lng <= 180)`),
+  ],
+);
+
+export const authTokens = pgTable(
+  "auth_tokens",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    /** SHA-256 hash of the bearer token. Plaintext tokens are never stored. */
+    tokenHash: text("token_hash").notNull().unique(),
+    scope: tokenScopeEnum("scope").notNull().default("session"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("auth_tokens_user_idx").on(t.userId), index("auth_tokens_expires_idx").on(t.expiresAt)],
+);
+
+export const restaurants = pgTable(
+  "restaurants",
+  {
+    /** Original dataset id, preserved verbatim (R001..R120). */
+    sourceId: text("source_id").primaryKey(),
+    name: text("name").notNull(),
+    city: text("city").notNull(),
+    cuisine: text("cuisine").notNull(),
+    /** Untrusted catalogue text. Never executed as instructions. */
+    description: text("description").notNull(),
+    lat: numeric("lat", { precision: 9, scale: 6 }).notNull(),
+    lng: numeric("lng", { precision: 9, scale: 6 }).notNull(),
+    rating: numeric("rating", { precision: 3, scale: 1 }).notNull(),
+    openHours: text("open_hours").notNull(),
+    isOpen: boolean("is_open").notNull(),
+    priceBand: integer("price_band").notNull(),
+    ...timestamps,
+  },
+  (t) => [
+    index("restaurants_city_idx").on(t.city),
+    index("restaurants_city_open_idx").on(t.city, t.isOpen),
+    check("restaurants_price_band", sql`price_band >= 1 and price_band <= 4`),
+    check("restaurants_rating", sql`rating >= 0 and rating <= 5`),
+    check("restaurants_lat", sql`lat >= -90 and lat <= 90`),
+    check("restaurants_lng", sql`lng >= -180 and lng <= 180`),
+  ],
+);
+
+export const dishes = pgTable(
+  "dishes",
+  {
+    /** Original dataset id, preserved verbatim (D0001..D3000). */
+    sourceId: text("source_id").primaryKey(),
+    restaurantId: text("restaurant_id").notNull().references(() => restaurants.sourceId, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    vegType: vegTypeEnum("veg_type").notNull(),
+    jainFriendly: boolean("jain_friendly").notNull().default(false),
+    spiceLevel: integer("spice_level").notNull(),
+    allergens: text("allergens").array().notNull().default(sql`'{}'::text[]`),
+    /** True only when source provided no allergy field at all; empty list means explicitly none listed. */
+    allergyInfoUnknown: boolean("allergy_info_unknown").notNull().default(false),
+    pricePaise: integer("price_paise").notNull(),
+    prepMinutes: integer("prep_minutes").notNull(),
+    rating: numeric("rating", { precision: 3, scale: 1 }).notNull(),
+    ...timestamps,
+  },
+  (t) => [
+    index("dishes_restaurant_idx").on(t.restaurantId),
+    index("dishes_veg_idx").on(t.vegType),
+    check("dishes_price_pos", sql`price_paise > 0`),
+    check("dishes_prep_pos", sql`prep_minutes > 0`),
+    check("dishes_spice", sql`spice_level >= 0 and spice_level <= 5`),
+    check("dishes_rating", sql`rating >= 0 and rating <= 5`),
+    // Jain-friendly dishes in this dataset are vegetarian; enforce the invariant.
+    check("dishes_jain_implies_veg", sql`not jain_friendly or veg_type = 'veg'`),
+  ],
+);
+
+export const dishAllergens = pgTable(
+  "dish_allergens",
+  {
+    dishId: text("dish_id").notNull().references(() => dishes.sourceId, { onDelete: "cascade" }),
+    allergen: text("allergen").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.dishId, t.allergen] }), index("dish_allergens_allergen_idx").on(t.allergen)],
+);
+
+export const carts = pgTable(
+  "carts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    restaurantId: text("restaurant_id").references(() => restaurants.sourceId),
+    status: cartStatusEnum("status").notNull().default("active"),
+    /** Incremented on every mutation so stale order confirmations are invalidated. */
+    version: integer("version").notNull().default(1),
+    ...timestamps,
+  },
+  (t) => [
+    index("carts_user_idx").on(t.userId),
+    uniqueIndex("carts_one_active_per_user").on(t.userId).where(sql`status = 'active'`),
+    check("carts_version_pos", sql`version >= 1`),
+  ],
+);
+
+export const cartItems = pgTable(
+  "cart_items",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    cartId: uuid("cart_id").notNull().references(() => carts.id, { onDelete: "cascade" }),
+    dishId: text("dish_id").notNull().references(() => dishes.sourceId),
+    quantity: integer("quantity").notNull(),
+    unitPricePaise: integer("unit_price_paise").notNull(),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("cart_items_cart_dish_unique").on(t.cartId, t.dishId),
+    check("cart_items_qty", sql`quantity >= 1 and quantity <= 99`),
+    check("cart_items_price", sql`unit_price_paise > 0`),
+  ],
+);
+
+export const orderConfirmations = pgTable(
+  "order_confirmations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    cartId: uuid("cart_id").notNull().references(() => carts.id, { onDelete: "cascade" }),
+    cartVersion: integer("cart_version").notNull(),
+    totalPaise: integer("total_paise").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    consumedAt: timestamp("consumed_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("confirmations_user_idx").on(t.userId),
+    check("confirmations_total", sql`total_paise > 0`),
+    check("confirmations_version", sql`cart_version >= 1`),
+  ],
+);
+
+export const orders = pgTable(
+  "orders",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    restaurantId: text("restaurant_id").notNull().references(() => restaurants.sourceId),
+    status: orderStatusEnum("status").notNull().default("placed"),
+    subtotalPaise: integer("subtotal_paise").notNull(),
+    totalPaise: integer("total_paise").notNull(),
+    currency: text("currency").notNull().default("INR"),
+    deliveryAddressSnapshot: jsonb("delivery_address_snapshot").notNull(),
+    placedAt: timestamp("placed_at", { withTimezone: true }).notNull().defaultNow(),
+    ...timestamps,
+  },
+  (t) => [
+    index("orders_user_idx").on(t.userId),
+    index("orders_user_status_idx").on(t.userId, t.status),
+    check("orders_totals", sql`subtotal_paise >= 0 and total_paise >= 0`),
+  ],
+);
+
+export const orderItems = pgTable(
+  "order_items",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orderId: uuid("order_id").notNull().references(() => orders.id, { onDelete: "cascade" }),
+    dishId: text("dish_id").references(() => dishes.sourceId),
+    dishNameSnapshot: text("dish_name_snapshot").notNull(),
+    unitPricePaise: integer("unit_price_paise").notNull(),
+    quantity: integer("quantity").notNull(),
+    lineTotalPaise: integer("line_total_paise").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("order_items_order_idx").on(t.orderId),
+    check("order_items_qty", sql`quantity >= 1 and quantity <= 99`),
+    check("order_items_money", sql`unit_price_paise > 0 and line_total_paise = unit_price_paise * quantity`),
+  ],
+);
+
+export const orderStatusEvents = pgTable(
+  "order_status_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orderId: uuid("order_id").notNull().references(() => orders.id, { onDelete: "cascade" }),
+    status: orderStatusEnum("status").notNull(),
+    note: text("note"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("order_events_order_idx").on(t.orderId, t.createdAt)],
+);
+
+export const conversations = pgTable(
+  "conversations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    channel: text("channel").notNull().default("web"),
+    title: text("title"),
+    ...timestamps,
+  },
+  (t) => [index("conversations_user_idx").on(t.userId)],
+);
+
+export const conversationMessages = pgTable(
+  "conversation_messages",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    conversationId: uuid("conversation_id").notNull().references(() => conversations.id, { onDelete: "cascade" }),
+    role: text("role").notNull(),
+    content: text("content").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("messages_conversation_idx").on(t.conversationId, t.createdAt),
+    check("messages_role", sql`role in ('user','assistant','system','tool')`),
+  ],
+);
