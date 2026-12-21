@@ -16,6 +16,8 @@
     "test:domain": "vitest run packages/domain",
     "test:e2e": "playwright test",
     "test:mcp": "vitest run apps/api/tests/mcp.test.ts apps/api/tests/mcp-hidden-sim.test.ts",
+    "eval:genie": "tsx scripts/eval/genie-eval.ts",
+    "eval:genie:adversarial": "tsx scripts/eval/genie-eval.ts --suite adversarial --output evals/adversarial-results.jsonl",
     "dev:api": "pnpm build:packages && pnpm --filter @tg/api dev",
     "dev:web": "pnpm --filter @tg/web dev"
   },
