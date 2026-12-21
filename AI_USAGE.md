@@ -34,6 +34,21 @@ This file records that honestly. **No human review is claimed where none has hap
 - No Playwright e2e yet; no load/performance testing was performed.
 - The agent did **not** create the GitHub repository or push code (see Phase 01 report for the manual commands).
 
+## Phase 02 addendum (2026-12-21, same session/model)
+
+| Task | Generated implementation | Human verification still required |
+|---|---|---|
+| Commerce services (`apps/api/src/commerce/`) | Catalogue search/menu, cart, Sentinel safety gate, pricing/ETA in domain, preview/confirm/place checkout, lifecycle simulator + cancellation | Review ETA assumptions (25 km/h, city centroids), cancellation policy, and the `is_open`-only availability interpretation |
+| Migration `0001` | Order status enum→text+CHECK (adds `accepted`; transactional-migration constraint), confirmation secrets/bindings, `expected_delivery_at` | Read `0001_fair_marvel_zombies.sql` |
+| Web commerce UI | `/restaurants`, `/restaurants/[id]`, `/cart`, `/orders`, `/orders/[id]` pages on the Phase 01 design | Visual/keyboard QA |
+| Tests | 44 new tests (78 total) incl. concurrency (duplicate placement, cancel race), expiry/staleness, injections; 1 Playwright e2e (real Chromium, real dataset) | Re-run `pnpm test` and `pnpm test:e2e` locally |
+| Combined-build anomaly (Phase 01) | Re-ran `pnpm build` at Phase 02 baseline: passed in ~29s; earlier silent exit not reproduced — treated as transient tool/host issue, CI runs steps separately | Watch the first CI run |
+
+Executed for Phase 02: baseline tests (34) → build anomaly re-check → migration on dev+test DBs → ingestion
+unchanged (120/3,000) → `pnpm test` (78) → lint → typecheck → `pnpm build` → live API flow on the real dataset
+(eval token → menu → search → add → reject non-veg → preview → place → track → cancel) → web HTTP 200s →
+Playwright e2e (1 passed, after installing the matching Chromium headless shell).
+
 ## What was actually executed (not merely written)
 
 `pnpm install` · Docker PostgreSQL up · migrations on `twiggy` + `twiggy_test` · dataset ingestion ×2 (idempotent)

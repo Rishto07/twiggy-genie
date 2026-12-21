@@ -4,10 +4,12 @@ Order food using natural language — via a Twiggy Commerce API, a remote MCP se
 web app — with dietary, allergen, budget and confirmation safety enforced by deterministic backend code,
 never by an LLM's goodwill. Built for India AI Open 2026 (AI Engineer — Build track).
 
-**Phase 01 (this state): foundation.** Monorepo, PostgreSQL schema + migrations, official dataset ingestion,
-authentication, user profiles/addresses, the exact evaluation-token contract, deterministic safety domain,
-web app shell, real-database tests, lint/typecheck/build, CI. Commerce checkout, the `/mcp` server and the
-LLM agent are **not** implemented yet — they arrive in later phases on this architecture (see `ARCHITECTURE.md`).
+**Phase 02 (this state): commerce.** Everything from Phase 01 (monorepo, PostgreSQL, ingestion, auth,
+evaluation-token contract) plus a complete deterministic commerce engine: restaurant search/menu with
+profile-aware safety filtering, persistent carts, order preview with backend-held confirmations, atomic
+single-use order placement, a >₹2,000 two-stage confirmation, a simulated order lifecycle
+(PLACED→ACCEPTED→PREPARING→OUT_FOR_DELIVERY→DELIVERED, CANCELLED), and a working commerce web UI.
+The `/mcp` server exposes these same services in Phase 03 (see `ARCHITECTURE.md`); there is no LLM yet.
 
 Exact contracts preserved for the competition:
 MCP tools (future): `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`,
@@ -79,6 +81,23 @@ token storage, 7-day expiry, revocable). Identity is always derived from the ver
 | `GET /api/profile` | bearer | Own profile (diet, city, budget, allergens) |
 | `PATCH`/`PUT /api/profile` | bearer | Update own profile (strict schema; unknown fields rejected) |
 | `GET /api/addresses` | bearer | Own addresses |
+| `GET /api/restaurants` | bearer | Search: `city, cuisine, q, diet, allergens, min/maxPriceRupees, minRating, spiceMax, maxEtaMinutes, includeUnavailable, sort, page, limit` — profile diet/allergens auto-applied, stricter-only overrides |
+| `GET /api/restaurants/:id/menu` | bearer | Menu with per-dish compatibility flags (no catalogue free text forwarded) |
+| `GET /api/cart` | bearer | Active cart + pricing breakdown + ETA |
+| `POST /api/cart/items` | bearer | Add item `{dishId, quantity}` (201; coded 4xx on safety/budget/conflict) |
+| `PATCH /api/cart/items/:dishId` | bearer | Set quantity (0 removes); re-runs safety gate |
+| `DELETE /api/cart/items/:dishId` · `DELETE /api/cart` | bearer | Remove item / clear cart |
+| `POST /api/cart/preview` | bearer | `{budget?}` → confirmation token (5 min, single-use); `requiresHighValueConfirmation` if total > ₹2,000 |
+| `POST /api/cart/preview/high-value-confirmation` | bearer | Extra acknowledgment for >₹2,000 previews |
+| `POST /api/orders` | bearer | `{confirmationToken}` → atomic placement (201 tracked order) |
+| `GET /api/orders` · `GET /api/orders/:id` | bearer | Own order history / tracking (simulator status + history) |
+| `POST /api/orders/:id/cancel` | bearer | Cancel while PLACED/ACCEPTED only |
+
+Commerce error codes are stable and machine-readable (`DIET_RESTRICTION`, `ALLERGEN_RESTRICTION`,
+`UNKNOWN_ALLERGEN_METADATA`, `RESTAURANT_CLOSED`, `BUDGET_EXCEEDED`, `CART_CONFLICT`, `EMPTY_CART`,
+`INVALID_CONFIRMATION`, `CONFIRMATION_STALE`, `CONFIRMATION_EXPIRED`, `CONFIRMATION_CONSUMED`,
+`HIGH_VALUE_CONFIRMATION_REQUIRED`, `INVALID_STATE`, …). One restaurant per cart (explicit `CART_CONFLICT`,
+never silent replacement). No delivery fee/tax is charged in this simulation — breakdown fields are explicit zeros.
 | `POST /api/addresses` | bearer | Add address (`isDefault` unsets others, transactionally) |
 | `DELETE /api/addresses/:id` | bearer | Delete own address (404 if not owned) |
 | `POST /api/eval/token` | — | **Competition contract** (below) |
@@ -102,6 +121,16 @@ TOKEN=$(curl -s -X POST http://127.0.0.1:4000/api/eval/token -H 'Content-Type: a
   -d '{"diet":"veg","allergens":["peanuts"],"city":"Pune","budget":500}' | node -e "process.stdin.on('data',d=>console.log(JSON.parse(d).token))")
 curl -s http://127.0.0.1:4000/api/auth/me -H "Authorization: Bearer $TOKEN"
 ```
+
+### Commerce walkthrough (real services, no chat)
+1. Log in (or mint an eval token below), open **Restaurants** — closed places are hidden unless you tick
+   “Show closed”, and unsafe dishes for your profile are flagged with the reason.
+2. Add dishes, open **Cart**, adjust quantities, **Preview order**, then **Place order**.
+   Orders over ₹2,000 require clicking the extra high-value confirmation first.
+3. **Orders → track**: the simulated status advances PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY →
+   DELIVERED over ~2 minutes (configurable). Cancel is available only before PREPARING.
+
+Browser e2e (Playwright, real Chromium): start API + web (`pnpm build`, API on :4000, `next start` on :3000), then `pnpm test:e2e`.
 
 ## Demo account
 
@@ -135,8 +164,8 @@ limitations, and what still requires human verification. No human reviews are fa
 
 ## Known limitations
 
-- No commerce/checkout/MCP/agent yet (Phase 02+) — DB tables for carts/orders/confirmations exist by design.
+- No MCP server or LLM agent yet (Phase 03) — commerce services are exposed over REST only, designed to be reused as-is by MCP tools.
 - Dataset files are not redistributed; judges must download the official zip to re-run ingestion.
-- `pnpm build` runs package/API builds then the Next.js build; on low-memory machines run the three steps separately if needed.
+- `pnpm build` (packages → API → Next.js) passed repeatedly in Phase 02 (~30s); CI still runs the steps separately for clarity.
 - Web tokens are kept in `localStorage` for this hackathon-phase shell (acceptable for bearer-token demo, revisit before production).
-- CORS is permissive (`origin: true`) for local/judge convenience; tighten per deployment.
+- CORS is restricted to `CORS_ORIGINS` (default: local web origins); set it for your deployment origin.

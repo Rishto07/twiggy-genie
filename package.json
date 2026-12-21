@@ -14,11 +14,13 @@
     "typecheck": "pnpm build:packages && pnpm --filter @tg/api typecheck && pnpm --filter @tg/web typecheck && pnpm --filter @tg/domain typecheck && pnpm --filter @tg/contracts typecheck && pnpm --filter @tg/database typecheck && pnpm --filter @tg/config typecheck",
     "test": "pnpm build:packages && vitest run",
     "test:domain": "vitest run packages/domain",
+    "test:e2e": "playwright test",
     "dev:api": "pnpm build:packages && pnpm --filter @tg/api dev",
     "dev:web": "pnpm --filter @tg/web dev"
   },
   "devDependencies": {
     "@eslint/js": "^9.24.0",
+    "@playwright/test": "^1.66.1",
     "dotenv": "^16.4.7",
     "eslint": "^9.24.0",
     "tsx": "^4.19.3",
@@ -26,5 +28,10 @@
     "typescript-eslint": "^8.29.0",
     "vitest": "^3.1.2"
   },
-  "pnpm": { "onlyBuiltDependencies": ["argon2", "esbuild"] }
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "argon2",
+      "esbuild"
+    ]
+  }
 }

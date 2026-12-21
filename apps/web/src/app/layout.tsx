@@ -16,9 +16,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             <span className="brand-mark" aria-hidden="true">T</span> Twiggy&nbsp;Genie
           </Link>
           <nav aria-label="Primary">
-            <Link href="/login">Log in</Link>
-            <Link href="/register">Register</Link>
+            <Link href="/restaurants">Restaurants</Link>
+            <Link href="/cart">Cart</Link>
+            <Link href="/orders">Orders</Link>
             <Link href="/profile">Profile</Link>
+            <Link href="/login">Log in</Link>
           </nav>
         </header>
         <main>{children}</main>

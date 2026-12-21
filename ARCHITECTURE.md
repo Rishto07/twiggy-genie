@@ -124,7 +124,72 @@ would matter in production — revisit with httpOnly cookies later); no email ve
 
 ## Current implementation status
 
-Implemented & verified: schema+migrations, ingestion (120/3,000, idempotent), auth lifecycle, profile/address
-CRUD with isolation, eval-token contract, domain rules, web register/login/profile, health, tests (34 passing
-against a real test DB), lint, typecheck, production builds (API tsc + Next.js), CI workflow.
-Not yet: `/mcp` tools, checkout flow, agent/chat, order tracking/cancel endpoints (tables ready), eval runner.
+Implemented & verified (Phase 02): everything in Phase 01 plus the commerce engine below, migration `0001`,
+78 automated tests against a real test DB, 1 Playwright browser e2e, lint, typecheck, production builds, CI.
+Not yet: `/mcp` server (Phase 03), LLM agent/chat, eval runner over the 40 intents.
+
+## Phase 02 commerce engine (`apps/api/src/commerce/`)
+
+Services (shared by REST now, MCP in Phase 03 — one source of truth):
+`catalogue` (search/menu), `cart`, `checkout` (preview/confirm/place), `orders` (lifecycle/cancel/track),
+plus `context` (authenticated user + delivery context) and `safety` (Sentinel gate). Routes are thin
+Zod-parse → service → coded-error translations in `routes.ts`.
+
+### Search semantics
+Dish-driven grouping: restaurants match when ≥1 dish survives all filters. Effective diet =
+stricter(profile, query) (`jain < veg < eggetarian < nonveg`); query allergens union with profile allergens;
+unknown-allergy dishes excluded whenever any allergen restriction is active. Closed restaurants excluded
+unless `includeUnavailable=true` (then `available:false` and unpurchasable). Deterministic sort
+(rating/ETA/price, then source id) + pagination. Restaurant `description` is **never forwarded** — only
+structured facts, so injection text has no channel into agent context.
+Availability for ordering = dataset `is_open` flag (the time-of-day `open_hours` window is informational:
+judge run times vary, and `is_open` is the field the dataset README ties to order-taking).
+
+### ETA model
+`ETA = max(prep_minutes of items) + travel`, travel from Haversine distance at 25 km/h clamped to
+[5,45] min, total clamped [10,90] min. Distance source, in priority order: saved address coordinates
+(`address`) → user-city centroid (`city_centroid`, e.g. eval users with city but no address) →
+fixed 15-min default (`default_estimate`). Returned with every estimate; `maxEtaMinutes` filters on it.
+Same inputs ⇒ same ETA (tested).
+
+### Pricing
+No delivery fee or tax exists in this simulation (not invented): breakdown fields are explicit zeros,
+`total = subtotal`, integer paise, INR. Prices are read from the DB at mutation/preview/placement —
+client-supplied prices/totals are never accepted (schemas have no such fields).
+
+### Cart semantics
+One restaurant per cart → explicit `CART_CONFLICT` with the current restaurant id (never silent swap).
+Every successful mutation increments `carts.version` inside the same transaction; rejected operations
+change nothing (tested). Safety re-runs on add and on quantity increase paths; budget (profile ceiling)
+is enforced at add/set/preview/place.
+
+### Confirmation protocol
+`preview` revalidates everything, then stores SHA-256(token) with cart id+version, total, effective budget
+(`min(profile, request)` — a request can only tighten), `profile_hash` (diet/allergens/budget/city) and
+`delivery_hash` (delivery context + restaurant). TTL 5 min (`CONFIRMATION_TTL_MS`). Placement locks the
+confirmation and cart rows (`FOR UPDATE`), checks single-use/expiry/version/both hashes, revalidates
+safety/availability, and recomputes totals from **current** prices — any drift ⇒ `CONFIRMATION_STALE`.
+High-value (>₹2,000): preview sets `requiresHighValue`; placement refuses until the distinct
+high-value-confirmation call records acknowledgment. Trust boundary (honest): the backend cannot
+cryptographically prove a human said "yes" — for Genie, conversation logic must obtain explicit consent;
+for MCP clients, possession of the token + the recorded second-stage call is the enforced credential.
+
+### Atomic placement & concurrency
+One DB transaction: lock confirmation → lock cart → revalidate → insert order + item snapshots + `placed`
+event → consume confirmation → convert cart. Concurrent duplicate placements serialise on the confirmation
+row lock: exactly one 201, the other `CONFIRMATION_CONSUMED` (tested with real Postgres `Promise.all`).
+
+### Lifecycle simulator
+Stages are due at fixed fractions of a configurable cycle (`ORDER_SIM_CYCLE_MS`, default 120 s:
+accepted 15%, preparing 40%, out_for_delivery 70%, delivered 100%) after persisted `placed_at`.
+`advanceLocked` materialises due stages as events (unique `(order,status)` index + row lock make duplicates
+impossible) whenever an order is read/cancelled, and a 5 s server ticker calls the same function —
+the ticker is a convenience, never the source of truth, so restarts recover trivially (tested).
+**Cancellation policy:** only `placed`/`accepted` (before preparation); terminal states reject.
+
+### Auth hardening (Phase 02)
+CORS restricted to `CORS_ORIGINS` (default localhost:3000 web origins; bearer API/MCP clients unaffected,
+no credentialed wildcard). Authenticated responses carry `Cache-Control: no-store`. Web still keeps the
+bearer token in `localStorage` — documented demo-grade choice: the production model is httpOnly Secure
+SameSite cookies for browser sessions while API/MCP keep bearer tokens; swapping the web store later does
+not touch the eval/MCP bearer contract.
