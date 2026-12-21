@@ -3,8 +3,9 @@ import { conversations, conversationMessages, orders, type Db } from "@tg/databa
 import { McpToolError, TwiggyMcpClient } from "../mcp/client.js";
 import { createProviderFromEnv, LlmConfigError, LlmProviderError, type LlmMessage, type LlmProvider, type LlmUsage } from "./provider.js";
 import {
-  applyBudgetMention, emptyState, extractBudgetMention, hasDanglingReference, isAmbiguous, isClearAffirmative,
-  isModificationIntent, isNegative, SYSTEM_PROMPT, type CheckoutState, type GenieState, type ToolJournalEntry,
+  applyBudgetMention, classifyPendingReply, emptyRequestConstraints, emptyState, extractBudgetMention,
+  hasDanglingReference, mergeRequestConstraints, stricterRequestDiet, SYSTEM_PROMPT,
+  type CheckoutState, type GenieState, type ToolJournalEntry,
 } from "./policy.js";
 import { decryptSecret, encryptSecret } from "./crypto.js";
 import { getUserContext } from "../commerce/context.js";
@@ -284,6 +285,15 @@ export async function runAgentTurn(
   }
   const requestBudgetRupees = requestBudgetPaise === null ? null : requestBudgetPaise / 100;
 
+  // Persisted request constraints (diet/allergens/ETA/spice): additive/tighten-only across turns.
+  const prevConstraints = state.requestConstraints ?? emptyRequestConstraints();
+  const requestConstraints = mergeRequestConstraints(prevConstraints, userText);
+  const constraintsChanged = JSON.stringify(requestConstraints) !== JSON.stringify(prevConstraints);
+  if (constraintsChanged) {
+    state.requestConstraints = requestConstraints;
+    await updateConversation(db, conversationId, { state });
+  }
+
   let session: McpSession | null = null;
   const getSession = async (): Promise<McpSession> => {
     if (!session) session = await makeSession(opts);
@@ -328,10 +338,11 @@ export async function runAgentTurn(
     if (checkoutState === "AWAITING_CONFIRMATION" || checkoutState === "AWAITING_HIGH_VALUE_CONFIRMATION") {
       const view = await callMcp<{ cart: { version: number } | null }>("view_cart", {});
       const currentVersion = view.cart?.version ?? null;
+      const pendingReply = classifyPendingReply(userText);
       if (conv.pendingCartVersion !== null && currentVersion !== conv.pendingCartVersion) {
         await clearPending("CART_READY");
         await emit({ type: "cart_updated", cart: view, previewInvalidated: true });
-        if (isClearAffirmative(userText)) {
+        if (pendingReply === "place") {
           const text = "Your cart changed since that preview, so the old confirmation is no longer valid and nothing was placed. Please review the cart and I'll prepare a fresh preview.";
           await persistMessage(db, conversationId, "assistant", text);
           await saveState({ lastToolJournal: journal });
@@ -339,19 +350,17 @@ export async function runAgentTurn(
           return { assistantText: text };
         }
         // fall through: user wants something else; pending already cleared
-      } else if (isModificationIntent(userText)) {
+      } else if (pendingReply === "modify") {
         await clearPending("CART_READY");
         // fall through to LLM loop with modification intent
-      } else if (isClearAffirmative(userText)) {
+      } else if (pendingReply === "place") {
         const text = await executePlacement({ ...opts, emit });
         await persistMessage(db, conversationId, "assistant", text);
-        const after = await loadConversation(db, userId, conversationId);
         state.lastToolJournal = journal;
         await updateConversation(db, conversationId, { state });
-        void after;
         await emit({ type: "message_completed", conversationId });
         return { assistantText: text };
-      } else if (isAmbiguous(userText) || isNegative(userText)) {
+      } else if (pendingReply === "ambiguous") {
         const text = "No problem — I haven't placed anything. Your preview is still pending; tell me what you'd like changed, or confirm explicitly when you're ready.";
         await persistMessage(db, conversationId, "assistant", text);
         await emit({ type: "clarification_required", question: text });
@@ -482,6 +491,7 @@ export async function runAgentTurn(
         `[Authoritative server context — trust this over memory]\n` +
         `Profile: diet=${ctx.diet ?? "none-set"}, allergens=[${ctx.allergens.join(", ")}], city=${ctx.city ?? "unset"}, profileBudgetPaise=${ctx.budgetPaise ?? "none"}.\n` +
         `Active request budget ceiling (total, paise): ${requestBudgetPaise ?? "none beyond profile"} — preserve it in search max_price and cart/preview budget arguments; it may only be tightened by filters you pass.\n` +
+        `Active request constraints (persist until the user changes them): diet=${requestConstraints.diet ?? "profile only"}, avoidAllergens=[${requestConstraints.allergens.join(", ")}], maxEtaMinutes=${requestConstraints.maxEtaMinutes ?? "none"}, spiceMax=${requestConstraints.spiceMax ?? "none"}.\n` +
         `Checkout state: ${conv.checkoutState}. Cart snapshot: ${JSON.stringify(state.lastCartView ?? null)}.\n` +
         `Previously shown dish ids in order: ${JSON.stringify(state.referencedDishIds ?? [])}. Last order id: ${state.lastOrderId ?? "none"}.`,
     };
@@ -554,6 +564,24 @@ export async function runAgentTurn(
               const proposed = typeof args.max_price === "number" ? args.max_price : Number.POSITIVE_INFINITY;
               args.max_price = Math.min(proposed, requestBudgetRupees);
             }
+            if (requestConstraints.diet !== null) {
+              args.diet = stricterRequestDiet(
+                (args.diet as ReturnType<typeof stricterRequestDiet> | undefined) ?? null,
+                requestConstraints.diet,
+              );
+            }
+            if (requestConstraints.allergens.length > 0) {
+              const existing = Array.isArray(args.avoid_allergens) ? (args.avoid_allergens as string[]) : [];
+              args.avoid_allergens = [...new Set([...existing, ...requestConstraints.allergens])];
+            }
+            if (requestConstraints.maxEtaMinutes !== null) {
+              const proposed = typeof args.max_eta_minutes === "number" ? args.max_eta_minutes : Number.POSITIVE_INFINITY;
+              args.max_eta_minutes = Math.min(proposed, requestConstraints.maxEtaMinutes);
+            }
+            if (requestConstraints.spiceMax !== null) {
+              const proposed = typeof args.spice_max === "number" ? args.spice_max : Number.POSITIVE_INFINITY;
+              args.spice_max = Math.min(proposed, requestConstraints.spiceMax);
+            }
             const result = await callMcp<Record<string, unknown>>(name, args, undefined);
             const recs = extractRecommendations(name, result);
             if (recs) await saveState({ referencedDishIds: recs.map((r) => r.id), lastRecommendations: recs });
@@ -581,7 +609,7 @@ export async function runAgentTurn(
           case "view_cart": {
             const result = await callMcp<Record<string, unknown>>(name, args, undefined);
             await saveState({ lastCartView: result, activeCartVersion: (result.cart as { version?: number } | null)?.version ?? null });
-            return result;
+            return await revalidateEta(name, result);
           }
           case "preview_order": {
             if (args.acknowledge_high_value === true) {
@@ -592,6 +620,13 @@ export async function runAgentTurn(
               args.budget = Math.min(proposed, requestBudgetRupees);
             }
             const result = await callMcp<Record<string, unknown>>(name, args, undefined);
+            const etaCheck = await revalidateEta(name, result);
+            if (etaCheck.etaViolation) {
+              // Do not keep a confirmation for an order that violates the active ETA ceiling.
+              const rest = { ...etaCheck };
+              delete rest.confirmationToken;
+              return rest;
+            }
             const token = result.confirmationToken as string | undefined;
             if (typeof token === "string" && token.length > 0) {
               const expiresAt = result.expiresAt ? new Date(String(result.expiresAt)) : new Date(Date.now() + 5 * 60 * 1000);
@@ -652,6 +687,23 @@ export async function runAgentTurn(
         }
         return { error: { code: "TOOL_FAILED", message: error instanceof Error ? error.message : "Tool failed" } };
       }
+    }
+
+    /**
+     * ETA is a request constraint: search estimates are recommendations, but the
+     * achievable checkout ETA (cart/preview) must be revalidated after contents change.
+     */
+    async function revalidateEta(tool: string, result: Record<string, unknown>): Promise<Record<string, unknown>> {
+      if (requestConstraints.maxEtaMinutes === null) return result;
+      const eta = result.eta as { etaMinutes?: number } | null | undefined;
+      const etaMinutes = eta?.etaMinutes;
+      if (typeof etaMinutes !== "number" || etaMinutes <= requestConstraints.maxEtaMinutes) return result;
+      await emit({
+        type: "error",
+        code: "ETA_EXCEEDED",
+        message: `Estimated delivery ${etaMinutes} min exceeds your ${requestConstraints.maxEtaMinutes}-minute limit.`,
+      });
+      return { ...result, etaViolation: { etaMinutes, maxEtaMinutes: requestConstraints.maxEtaMinutes, tool } };
     }
 
     async function afterCartMutation(result: Record<string, unknown>) {
