@@ -27,9 +27,8 @@ jobs:
       DATABASE_URL_TEST: postgres://twiggy:twiggy_dev_password@localhost:5433/twiggy_test
     steps:
       - uses: actions/checkout@v4
+      # Version comes from packageManager in package.json — do not duplicate it here.
       - uses: pnpm/action-setup@v4
-        with:
-          version: 10
       - uses: actions/setup-node@v4
         with:
           node-version: 22
