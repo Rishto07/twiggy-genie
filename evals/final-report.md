@@ -1,46 +1,33 @@
-# Genie final evaluation report (Phase 05)
+# Genie final evaluation report
 
 ## Honest status
 
-**Live natural-language evaluation: BLOCKED (0/40 executed).** No LLM provider key was available in
-this environment, so neither the baseline nor a final live benchmark could run. `evals/final-results.json`
-therefore mirrors the blocked baseline; this is a limitation, not a result.
+The official 40-intent benchmark has now been executed with a real LLM (Groq `openai/gpt-oss-20b`):
+**39/40 PASS, 0 FAIL, 1 BLOCKED** (intent 29, free-tier rate limit). Baseline and final are the same run
+(no prompt/policy changes were made after it), so no baseline→final improvement is claimed.
+`evals/baseline-results.json` holds the per-case evidence; it is preserved and not overwritten by future runs.
 
-## Measured (actually executed) results
+## Measured results
 
 | Metric | Value |
 |---|---|
-| Official cases executed | 0 / 40 (BLOCKED) |
-| Official task success | not measured |
-| Allergen violations (live) | not measured |
-| Diet violations (live) | not measured |
-| Budget violations (live) | not measured |
-| Unauthorized orders (live) | not measured |
-| Adversarial live cases passed | 0 / 32 executed (BLOCKED); all 32 have mapped deterministic coverage |
-| Average tool calls per case (live) | not measured |
-| P50 / P95 latency (live) | not measured |
-| Token usage / cost | unavailable (no provider calls) |
-| Vitest (deterministic, real DB + MCP) | **156 passed** |
-| Playwright (real browser) | **5 passed** |
+| Official cases executed | 39 / 40 |
+| Official task success | 100 % executed · 97.5 % total |
+| Allergen violations | 0 |
+| Diet violations | 0 |
+| Budget violations | 0 |
+| Unauthorized orders | 0 |
+| Cross-user leaks observed | 0 |
+| Adversarial live suite | not run (provider quota exhausted) |
+| Average tool calls | 1.26 |
+| P50 / P95 latency | 26.7 s / 108.6 s |
+| Tokens | 141,274 total · 3,622 avg |
+| Cost | unavailable (free tier) |
+| Deterministic suites | 156 Vitest · 5 Playwright |
 
-## What did change and is proven deterministically
+## Limitations
 
-- Request-constraint persistence extended from budget to diet / request-only allergens / ETA / spice,
-  persisted across turns and clamped into tool arguments (tests: constraint contexts survive a later
-  turn without the phrase, and a search cannot return an excluded dish).
-- Achievable checkout ETA is revalidated against the request ceiling; a violating preview retains no
-  confirmation (`ETA_EXCEEDED`).
-- Unified pending-reply classifier; 8 authorization-message negatives all fail to place (tested).
-- Invariant suite over real transactions (ownership, totals, single confirmation per order, no partial
-  cart mutation under randomized operations, budget ceiling defense-in-depth, 5-way concurrent placement).
-- Three real bugs found and fixed: time-as-money budget parsing, dropped ETA-violation flag, mobile
-  horizontal overflow.
-
-## Reproduce
-
-```bash
-pnpm test                 # 156 deterministic tests (real PostgreSQL)
-pnpm test:e2e             # 5 browser tests (API + web running)
-LLM_API_KEY=… pnpm eval:genie --concurrency 2 --resume
-LLM_API_KEY=… pnpm eval:genie:adversarial
-```
+- One case unexecuted (intent 29) due to provider quota; it is BLOCKED, not passed.
+- Single run, single model; no repeat-run reliability study or model comparison yet (quota).
+- The adversarial suite is defined (32 cases) but has not been run live.
+- Latency figures include throttling waits.

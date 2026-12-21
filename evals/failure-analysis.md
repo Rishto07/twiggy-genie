@@ -1,12 +1,26 @@
 # Failure analysis (Phase 05)
 
-## A. Live natural-language evaluation
+## A. Live natural-language evaluation (real provider: Groq openai/gpt-oss-20b)
 
-No live cases ran (no provider credentials), so there are no model-behaviour failures to classify.
-Categories defined for the next run (intent interpretation, missing/unnecessary clarification, tool
-selection, tool arguments, schema, provider compatibility, lost constraint, ranking, budget, dietary,
-allergen, consent, cart, lifecycle, infrastructure, dataset ambiguity) are implemented in the harness
-reporting structure; nothing is filled in without evidence.
+1. **intent-4 "something nice" → no clarifying question** (category: missing clarification).
+   Expected `asks_clarifying_question`. The model replied conversationally without asking.
+   Fix: deterministic vagueness guard (no dish/cuisine/food/constraint token + empty cart → one focused
+   question). Re-ran the case: **PASS** (events: view_cart → clarification_required).
+
+2. **Provider 413 on intents 2 and 4** (category: provider compatibility).
+   Evidence: Groq error body "Request too large … tokens per minute (TPM): Limit 8000, Requested 9835".
+   Cause: one raw `search_restaurants` result is ≈9k tokens; free-tier TPM is 8k.
+   Fix: compact tool results for the model context (5 dishes/restaurant, essential fields only), bound
+   history by characters (12k), cap `max_tokens` at 1024, and retry 413/429 with longer bounded backoff.
+   Effect: no further 413s in the full run.
+
+3. **intent 29 (and 31/36 initially) BLOCKED by 429** (category: infrastructure/quota).
+   Repeated even after 5-minute waits; recorded as BLOCKED, never as pass. `intent-31` and `intent-36`
+   passed on later retries; `intent-29` did not.
+
+4. **`--case "29,30,31,36"` matched nothing** (category: tooling).
+   PowerShell split the comma list into a space-separated argument. Fixed by splitting on `[,\s]+` in the
+   harness and quoting at the call site.
 
 ## B. Genuine defects found by the new deterministic tests (fixed this phase)
 
@@ -36,7 +50,6 @@ reporting structure; nothing is filled in without evidence.
 
 ## C. Open issues / blockers
 
-- **No LLM provider key** → live benchmark, adversarial live run, model comparison, repeat-run
-  reliability, real-provider browser demo and live latency/cost metrics are all unexecuted. Each is
-  marked BLOCKED in the generated reports rather than filled with estimates.
-- Model comparison and 3× repeat runs additionally need quota beyond a single model key.
+- **Free-tier TPM 8,000** limits long multi-tool cases; intent 29 remains BLOCKED.
+- Adversarial live suite (32 cases), model comparison and 3× repeat reliability runs are unexecuted.
+- Cost is unavailable (free tier, no pricing configured) and is not reported as zero.

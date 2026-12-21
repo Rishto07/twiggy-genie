@@ -1,0 +1,79 @@
+{
+  "dataset": "twiggy_genie_v1 (official)",
+  "commitSha": "45d08c76130e0bc4e938ee4f9ed8d712fb06b8fd",
+  "provider": "groq",
+  "model": "openai/gpt-oss-20b",
+  "liveInference": true,
+  "generatedAt": "2026-12-21T11:06:16.061Z",
+  "suite": "official",
+  "summary": {
+    "total": 1,
+    "pass": 1,
+    "fail": 0,
+    "blocked": 0,
+    "error": 0,
+    "executed": 1,
+    "taskSuccessRateExecuted": 1,
+    "taskSuccessRateTotal": 1,
+    "totalToolCalls": 1,
+    "avgToolCallsPerCase": 1,
+    "maxToolCalls": 1,
+    "p50LatencyMs": 385,
+    "p95LatencyMs": 385,
+    "totalTokens": null,
+    "avgTokensPerCase": null,
+    "providerErrors": 0,
+    "timeoutRate": 0,
+    "cost": {
+      "kind": "unavailable",
+      "reason": "No provider pricing configured and no billed calls executed"
+    }
+  },
+  "results": [
+    {
+      "caseId": "intent-4",
+      "suite": "official",
+      "intentId": 4,
+      "intent": "something nice",
+      "profile": {
+        "diet": "veg",
+        "allergens": [],
+        "city": "Delhi"
+      },
+      "expected": {
+        "asks_clarifying_question": true
+      },
+      "actualBehavior": {
+        "events": [
+          "message_started",
+          "tool_started",
+          "tool_completed",
+          "clarification_required",
+          "message_completed"
+        ],
+        "ordersPlaced": 0,
+        "orderTotalsPaise": [],
+        "cartItems": 0,
+        "clarificationAsked": true,
+        "previewBeforePlace": true,
+        "highValueTwoStage": false,
+        "deliverySnapshotOk": true,
+        "violationFreeOrder": true
+      },
+      "status": "PASS",
+      "constraintChecks": [
+        {
+          "name": "asks_clarifying_question",
+          "ok": true
+        }
+      ],
+      "violations": [],
+      "toolCalls": 1,
+      "latencyMs": 385,
+      "usage": null,
+      "cost": {
+        "kind": "unavailable"
+      }
+    }
+  ]
+}

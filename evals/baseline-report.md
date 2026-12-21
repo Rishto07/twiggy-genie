@@ -1,32 +1,36 @@
-# Genie baseline evaluation report (Phase 05)
+# Genie baseline evaluation report (live)
 
 | Field | Value |
 |---|---|
-| Dataset | twiggy_genie_v1 (official, 40 intents) |
-| Repository commit | see `evals/baseline-results.json` → `commitSha` at generation time |
-| Provider / model | not called — no API key configured in the build environment |
-| Evaluation timestamp | see `generatedAt` in `evals/baseline-results.json` |
-| Live inference | **BLOCKED** |
+| Dataset | twiggy_genie_v1 (official, all 40 intents) |
+| Repository commit | `45d08c7` at run start (see `commitSha` in `evals/baseline-results.json`) |
+| Provider / model | Groq · `openai/gpt-oss-20b` (OpenAI-compatible streaming tool calls) |
+| Sampling | Provider defaults; `max_tokens=1024` (bounded output) |
+| Evaluation timestamp | 2026-12-21 |
+| Live inference | Yes (real calls through `/mcp`, real PostgreSQL) |
 
-## Outcome
+## Results
 
-The baseline live benchmark was **not executed**. No LLM provider credential
-(`LLM_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`) exists in this
-environment, and the harness refuses to fabricate results: all 40 official cases are recorded as
-`BLOCKED` with `executed: 0`. There is no task-success number to report, and none is claimed.
+| Metric | Value |
+|---|---|
+| Cases attempted | 40 |
+| PASS | 39 |
+| FAIL | 0 |
+| ERROR (final file) | 0 |
+| BLOCKED | 1 (intent 29 — free-tier rate limit, never counted as a pass) |
+| Task success (executed) | 100 % |
+| Task success (total) | 97.5 % |
+| Allergen / diet / budget violations | 0 / 0 / 0 |
+| Unauthorized orders | 0 |
+| Tool calls | 49 total · 1.26 avg · 3 max |
+| Latency | P50 26.7 s · P95 108.6 s · max 158.7 s |
+| Tokens | 141,274 total · 3,622 avg/case |
+| Cost | unavailable (free tier; no pricing configured) |
 
-## Deterministic baseline (actually executed)
+## Run history (honest)
 
-| Suite | Tests | Result |
-|---|---|---|
-| Phase 01–04 Vitest suites | 135 | passed (before Phase 05 changes) |
-| Phase 05 additions: request-constraint persistence, consent audit, invariants | +21 | passed |
-| Total Vitest | 156 | passed |
-| Playwright (incl. new mobile-overflow and keyboard checks) | 5 | passed |
+1. First 5-case run: 4 PASS, 1 FAIL (`intent-4` "something nice" did not ask the expected clarifying question), 2 ERROR with provider 413 (per-minute token quota), 1 BLOCKED (429).
+2. Fixes: compacted tool results for model context (raw search ≈ 9k tokens > 8k TPM), bounded history by characters, longer 413/429 backoff, deterministic vagueness guard. Re-run of `intent-4`: **PASS**.
+3. Full 40-intent run: 36 PASS, 4 ERROR (120 s case timeouts under throttling). Re-ran the four with a 300–900 s timeout and `max_tokens` cap: 39 PASS, 1 BLOCKED (intent 29, repeated 429s even after 5-minute waits).
 
-## What a completed baseline would contain
-
-Once a key is configured: `pnpm eval:genie --output evals/baseline-results.jsonl` runs all 40 official
-intents through the real agent with checkpoint/resume, and produces per-case status, constraint
-checks, tool calls, latency, tokens and cost fields in the JSON. This baseline file is preserved
-unchanged after later improvements (never overwritten with better results).
+Latency includes provider throttling waits and retries, so it overstates pure model latency. Free-tier TPM is 8,000 tokens/minute; long cases with several tool rounds hit it.

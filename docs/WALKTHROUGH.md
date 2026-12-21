@@ -59,39 +59,40 @@ server-side, so even a model that obeyed the text could not act on it.
 ## 7. Why this LLM?
 
 The provider layer is OpenAI-compatible and swappable by environment variable, so the choice is not
-architectural. Gemini is the default because its OpenAI-compatible endpoint supports streaming tool calls
-with the same client; Groq and OpenRouter are drop-in alternatives for quota or latency reasons. The model
-choice should be made from measured evaluation results, and no such comparison is claimed yet: no
-provider key was available in this environment.
+architectural. The live benchmark ran on Groq `openai/gpt-oss-20b` (fast, free tier, streaming tool
+calls). Gemini remains the default in code because its OpenAI-compatible endpoint needs no client
+changes. No model comparison is claimed: only one model was actually evaluated.
 
 ## 8. What was one genuine live evaluation failure?
 
-No live-model failure could be observed without a provider key. The closest genuine failure was found by
-the deterministic constraint tests, and it is reported as such, not as a model failure.
+`intent-4` ("something nice") was expected to ask a clarifying question; the live model answered
+conversationally instead, so the case FAILED in the first live five-case run.
 
 ## 9. What caused it?
 
-Asking for "…must arrive within 5 minutes" caused the budget extractor to persist a ₹5 spending ceiling,
-because its regex treated the number before "minutes" as rupees. The conversation context then showed
-"request budget ceiling (total, paise): 500" and the subsequent cart operation was budget-limited for the
-wrong reason.
+Nothing forced a decision on an objectively vague request: the model was free to guess (and had profile
+data to guess with), so it produced a plausible but unrequested suggestion instead of asking one focused
+question.
 
 ## 10. What was changed?
 
-`extractBudgetMention` now ignores matches whose number is followed by a time or distance unit, and keeps
-looking for a real money mention.
+A deterministic vagueness guard: if the message has no dish, cuisine, food, budget, diet or allergen
+token and the cart is empty, the controller asks one focused question before the model runs
+(`isVagueFoodRequest` in `genie/policy.ts`). Also fixed during the live run: oversized tool results
+(≈9k tokens) exceeded Groq's 8k TPM (413), so tool results are compacted for the model and history is
+bounded by characters.
 
 ## 11. What evidence demonstrates the change worked?
 
-The regression test "cart ETA exceeding the request ceiling is flagged and no confirmation is kept" now
-shows no budget ceiling for that sentence, a persisted `maxEtaMinutes=5`, an emitted `ETA_EXCEEDED`, no
-retained confirmation, and the `etaViolation` flag reaching the model's tool message. All 156 Vitest tests
-and 5 Playwright tests pass.
+Re-running `intent-4` live returned PASS with events `view_cart → clarification_required`. In the full
+40-intent run, 39 executed cases passed with 0 allergen, diet or budget violations and 0 unauthorized
+orders; the one unexecuted case (intent 29) is recorded BLOCKED on rate limits, not passed. Evidence:
+`evals/baseline-results.json`.
 
 ## 12. What limitations remain?
 
-Live natural-language behaviour is unmeasured until an LLM key is configured (`evals/*` record BLOCKED);
-the deterministic guards cover objective ambiguity only, so model misunderstandings remain possible
-(safety is still enforced); mobile cart is a stacked panel rather than a sheet; pending confirmations are
-lost on restart when `GENIE_ENCRYPTION_KEY` is unset (dev only, 5-minute TTL); cookie auth is host-only on
-the API origin, so a same-origin BFF would be the next deployment step.
+One case unexecuted; single model, single run (no repeat reliability study); adversarial live suite not
+run (quota); latency includes throttling waits; cost unavailable on the free tier; mobile cart is a
+stacked panel rather than a sheet; pending confirmations are lost on restart when
+`GENIE_ENCRYPTION_KEY` is unset (dev only, 5-minute TTL); cookie auth is host-only on the API origin, so
+a same-origin BFF would be the next deployment step.

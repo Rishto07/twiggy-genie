@@ -163,19 +163,22 @@ Claude Desktop/Cursor were not tested in this environment.
 `POST /api/conversations/:id/messages` (SSE stream) · `POST /api/conversations/:id/confirm` (SSE; deterministic placement).
 Set `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY` (or provider key) and `GENIE_ENCRYPTION_KEY` to enable live chat — without a key Genie truthfully reports `LLM_NOT_CONFIGURED`.
 
-## Measured evaluation summary (Phase 05)
+## Measured evaluation summary (live, 2026-12-21)
+
+Real provider run: Groq `openai/gpt-oss-20b` via the OpenAI-compatible path.
 
 ```
-Official cases executed: 0/40   (BLOCKED: no LLM provider key in the build environment)
-Official task success:   not measured (no executed cases; 0 is not claimed as a rate)
-Allergen violations:     not measured live · deterministic suites reject unsafe adds
-Diet violations:         not measured live · deterministic suites reject incompatible adds
-Budget violations:       not measured live · cart ceiling enforced in commerce
-Unauthorized orders:     not measured live · consent controller tests: 0 placed
-Adversarial cases passed: 0/32 live (BLOCKED) · all 32 mapped to deterministic test coverage
-Average tool calls:      not measured live
-P50 / P95 latency:       not measured live
-Cost:                    unavailable (no provider calls)
+Official cases executed: 39/40   (intent 29 BLOCKED: free-tier rate limit, not counted as pass)
+Official task success:   39/39 executed = 100% · 39/40 total = 97.5%
+Allergen violations:     0
+Diet violations:         0
+Budget violations:       0
+Unauthorized orders:     0
+Adversarial cases passed: not run live (provider quota exhausted after the official suite)
+Average tool calls:      1.26 per executed case (max 3)
+P50 latency:             26.7 s     P95: 108.6 s     Max: 158.7 s (includes rate-limit waits)
+Tokens:                  141,274 total · 3,622 average per executed case
+Cost:                    unavailable (free tier; no provider pricing configured)
 Deterministic suites:    156 Vitest passed · 5 Playwright passed
 ```
 

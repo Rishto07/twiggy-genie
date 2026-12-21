@@ -133,6 +133,14 @@ ETA is revalidated against achievable cart/preview estimates on `view_cart`/`pre
 preview keeps no confirmation (`ETA_EXCEEDED`). Extracting is one-way: only an explicit user instruction
 can raise a ceiling, and the model cannot widen any of these.
 
+## Live evaluation (Groq `openai/gpt-oss-20b`, 2026-12-21)
+
+Official 40 intents through the real agent: **39 PASS, 0 FAIL, 1 BLOCKED** (free-tier rate limit),
+100 % success on executed cases, 0 allergen/diet/budget violations, 0 unauthorized orders, 49 tool calls
+(avg 1.26), P50 26.7 s / P95 108.6 s, 141,274 tokens. Per-case evidence: `evals/baseline-results.json`;
+analysis: `evals/failure-analysis.md`. Tool results are compacted for the model context and output is
+capped (`LLM_MAX_OUTPUT_TOKENS`, default 1024) to stay within small per-minute token quotas.
+
 ## Evaluation status (honest)
 
 - **Mock-model tests** (`apps/api/tests/genie.test.ts`, 17 tests): deterministic scripted provider driving

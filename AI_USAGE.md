@@ -90,7 +90,14 @@ records BLOCKED, executed=0). Executed: full Vitest (135), lint, typecheck, buil
 | Reports | `evals/baseline-report.md`, `final-report.md`, `failure-analysis.md`, BLOCKED JSON artifacts, README measured summary, `docs/WALKTHROUGH.md` | Confirm no metric overstated |
 | Live LLM evaluation | **NOT executed** — no provider key in this environment; recorded as BLOCKED (0/40, 0/32) | Supply key and run |
 
-Executed: full Vitest (156), lint, typecheck, build, Playwright (5), eval harness runs (BLOCKED reports).
+## Phase 05 live run addendum (real provider configured)
+
+Executed with Groq `openai/gpt-oss-20b`: tool-calling smoke test (streamed args, sequential calls, usage),
+5-intent run (4 PASS, 1 FAIL: intent-4 vague request), fixes (tool-result compaction, char-bounded history,
+413/429 backoff, `max_tokens` cap, deterministic vagueness guard), intent-4 re-run PASS, full 40-intent run
+→ **39 PASS, 0 FAIL, 1 BLOCKED (rate limit)**. Human verification still required: confirm the guard does
+not over-ask on natural vague-but-actionable phrasing, and re-run the adversarial suite when quota allows.
+No mock-model result is used as live evidence; the mock suite remains labelled as mechanism tests.
 
 ## What was actually executed (not merely written)
 
