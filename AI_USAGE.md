@@ -42,7 +42,7 @@ This file records that honestly. **No human review is claimed where none has hap
 | Migration `0001` | Order status enum→text+CHECK (adds `accepted`; transactional-migration constraint), confirmation secrets/bindings, `expected_delivery_at` | Read `0001_fair_marvel_zombies.sql` |
 | Web commerce UI | `/restaurants`, `/restaurants/[id]`, `/cart`, `/orders`, `/orders/[id]` pages on the Phase 01 design | Visual/keyboard QA |
 | Tests | 44 new tests (78 total) incl. concurrency (duplicate placement, cancel race), expiry/staleness, injections; 1 Playwright e2e (real Chromium, real dataset) | Re-run `pnpm test` and `pnpm test:e2e` locally |
-| Combined-build anomaly (Phase 01) | Re-ran `pnpm build` at Phase 02 baseline: passed in ~29s; earlier silent exit not reproduced — treated as transient tool/host issue, CI runs steps separately | Watch the first CI run |
+| Combined-build anomaly (Phase 01) | Re-ran `pnpm build` at Phase 02 baseline: passed in ~29s; earlier silent exit not reproduced — treated as transient tool/host issue. Separately, GitHub Actions run for Phase 01 **failed** (pnpm version duplicated between action config and `packageManager`); fixed in commit `fa3e83b`, after which CI went fully green (lint/typecheck/migrate/test/build) | None — observed green |
 
 Executed for Phase 02: baseline tests (34) → build anomaly re-check → migration on dev+test DBs → ingestion
 unchanged (120/3,000) → `pnpm test` (78) → lint → typecheck → `pnpm build` → live API flow on the real dataset
