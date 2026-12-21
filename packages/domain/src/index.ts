@@ -113,6 +113,115 @@ export function assertOwnership(resourceUserId: string, authenticatedUserId: str
   if (!canAccessOwnedResource(resourceUserId, authenticatedUserId)) throw new Error("Forbidden");
 }
 
+/* ---- Pricing (no fees/taxes are invented for this simulation) ---- */
+export const HIGH_VALUE_THRESHOLD_PAISE = 2000 * 100; // ₹2,000
+
+export interface PricingBreakdown {
+  subtotalPaise: number;
+  deliveryFeePaise: number;
+  taxPaise: number;
+  totalPaise: number;
+  currency: "INR";
+}
+export function pricingBreakdown(items: readonly { unitPricePaise: number; quantity: number }[]): PricingBreakdown {
+  const subtotalPaise = cartTotalPaise(items);
+  return { subtotalPaise, deliveryFeePaise: 0, taxPaise: 0, totalPaise: subtotalPaise, currency: "INR" };
+}
+export function requiresHighValueConfirmation(totalPaise: number): boolean {
+  assertPaise(totalPaise);
+  return totalPaise > HIGH_VALUE_THRESHOLD_PAISE;
+}
+
+/** Effective ceiling: a request budget may only tighten the profile budget, never raise it. */
+export function effectiveBudgetPaise(profileBudgetPaise: number | null | undefined, requestBudgetPaise?: number | null): number | null {
+  const candidates = [profileBudgetPaise, requestBudgetPaise].filter((v): v is number => v !== null && v !== undefined);
+  if (candidates.length === 0) return null;
+  for (const c of candidates) assertPaise(c);
+  return Math.min(...candidates);
+}
+
+/** Stricter-of-two diet combination: jain < veg < eggetarian < nonveg in permissiveness. */
+const DIET_STRICTNESS: Record<Diet, number> = { jain: 0, veg: 1, eggetarian: 2, nonveg: 3 };
+export function stricterDiet(a: Diet | null | undefined, b: Diet | null | undefined): Diet | null {
+  if (!a) return b ?? null;
+  if (!b) return a;
+  return DIET_STRICTNESS[a] <= DIET_STRICTNESS[b] ? a : b;
+}
+
+/* ---- Delivery ETA: prep + Haversine travel (deterministic) ---- */
+export interface LatLng { lat: number; lng: number }
+export const CITY_CENTROIDS: Record<string, LatLng> = {
+  Bengaluru: { lat: 12.9716, lng: 77.5946 },
+  Mumbai: { lat: 19.076, lng: 72.8777 },
+  Delhi: { lat: 28.6139, lng: 77.209 },
+  Hyderabad: { lat: 17.385, lng: 78.4867 },
+  Chennai: { lat: 13.0827, lng: 80.2707 },
+  Pune: { lat: 18.5204, lng: 73.8567 },
+};
+export const URBAN_SPEED_KMH = 25;
+export const MIN_TRAVEL_MINUTES = 5;
+export const MAX_TRAVEL_MINUTES = 45;
+export const DEFAULT_TRAVEL_MINUTES = 15;
+export const MIN_ETA_MINUTES = 10;
+export const MAX_ETA_MINUTES = 90;
+
+export function haversineKm(a: LatLng, b: LatLng): number {
+  const R = 6371;
+  const dLat = ((b.lat - a.lat) * Math.PI) / 180;
+  const dLng = ((b.lng - a.lng) * Math.PI) / 180;
+  const la1 = (a.lat * Math.PI) / 180;
+  const la2 = (b.lat * Math.PI) / 180;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(la1) * Math.cos(la2) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+export function travelMinutesForDistanceKm(distanceKm: number): number {
+  if (!Number.isFinite(distanceKm) || distanceKm < 0) throw new Error("Invalid distance");
+  const raw = Math.round((distanceKm / URBAN_SPEED_KMH) * 60);
+  return Math.min(MAX_TRAVEL_MINUTES, Math.max(MIN_TRAVEL_MINUTES, raw));
+}
+
+export type DistanceSource = "address" | "city_centroid" | "default_estimate";
+export interface EtaEstimate {
+  etaMinutes: number;
+  prepMinutes: number;
+  travelMinutes: number;
+  distanceKm: number | null;
+  distanceSource: DistanceSource;
+}
+/**
+ * ETA = max prep of items + travel. Known coordinates (saved address) beat the
+ * city centroid, which beats a fixed default estimate. Same inputs ⇒ same ETA.
+ */
+export function estimateEta(input: {
+  prepMinutes: number;
+  restaurant: LatLng;
+  userCoords?: LatLng | null;
+  userCity?: string | null;
+}): EtaEstimate {
+  const prep = Math.max(1, Math.round(input.prepMinutes));
+  let distanceKm: number | null = null;
+  let distanceSource: DistanceSource = "default_estimate";
+  let travelMinutes = DEFAULT_TRAVEL_MINUTES;
+  if (input.userCoords) {
+    distanceKm = haversineKm(input.restaurant, input.userCoords);
+    distanceSource = "address";
+    travelMinutes = travelMinutesForDistanceKm(distanceKm);
+  } else if (input.userCity && CITY_CENTROIDS[input.userCity]) {
+    const centroid = CITY_CENTROIDS[input.userCity] as LatLng;
+    distanceKm = haversineKm(input.restaurant, centroid);
+    distanceSource = "city_centroid";
+    travelMinutes = travelMinutesForDistanceKm(distanceKm);
+  }
+  const etaMinutes = Math.min(MAX_ETA_MINUTES, Math.max(MIN_ETA_MINUTES, prep + travelMinutes));
+  return {
+    etaMinutes,
+    prepMinutes: prep,
+    travelMinutes,
+    distanceKm: distanceKm === null ? null : Math.round(distanceKm * 100) / 100,
+    distanceSource,
+  };
+}
+
 /* ---- Restaurant availability ---- */
 export interface RestaurantAvailabilityFacts {
   isOpen: boolean;

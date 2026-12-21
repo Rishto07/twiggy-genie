@@ -8,6 +8,13 @@
       "when": 1797833995077,
       "tag": "0000_faithful_ghost_rider",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797834807545,
+      "tag": "0001_fair_marvel_zombies",
+      "breakpoints": true
     }
   ]
 }

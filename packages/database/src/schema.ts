@@ -7,7 +7,11 @@ export const dietEnum = pgEnum("diet", ["veg", "jain", "eggetarian", "nonveg"]);
 export const vegTypeEnum = pgEnum("veg_type", ["veg", "egg", "nonveg"]);
 export const tokenScopeEnum = pgEnum("token_scope", ["session", "eval"]);
 export const cartStatusEnum = pgEnum("cart_status", ["active", "converted", "abandoned"]);
-export const orderStatusEnum = pgEnum("order_status", ["placed", "preparing", "out_for_delivery", "delivered", "cancelled"]);
+// Order status is text + CHECK (not a PG enum) so the Phase 02 'accepted' stage
+// could be added in a transactional migration; ALTER TYPE ... ADD VALUE cannot
+// run inside a transaction block. Allowed values are enforced by CHECK below.
+export const ORDER_STATUSES = ["placed", "accepted", "preparing", "out_for_delivery", "delivered", "cancelled"] as const;
+export type OrderStatus = (typeof ORDER_STATUSES)[number];
 
 const timestamps = {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -188,14 +192,26 @@ export const orderConfirmations = pgTable(
     cartId: uuid("cart_id").notNull().references(() => carts.id, { onDelete: "cascade" }),
     cartVersion: integer("cart_version").notNull(),
     totalPaise: integer("total_paise").notNull(),
+    /** SHA-256 hash of the confirmation secret handed to the client. Plaintext never stored. */
+    tokenHash: text("token_hash").notNull().default(""),
+    /** Effective budget ceiling (paise) bound at preview, or null for no ceiling. */
+    budgetPaise: integer("budget_paise"),
+    /** Hash of diet+allergens+budget+city at preview; any profile change invalidates. */
+    profileHash: text("profile_hash").notNull().default(""),
+    /** Hash of delivery context (address/city) + restaurant at preview. */
+    deliveryHash: text("delivery_hash").notNull().default(""),
+    requiresHighValue: boolean("requires_high_value").notNull().default(false),
+    highValueConfirmedAt: timestamp("high_value_confirmed_at", { withTimezone: true }),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     consumedAt: timestamp("consumed_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     index("confirmations_user_idx").on(t.userId),
+    uniqueIndex("confirmations_token_hash_unique").on(t.tokenHash).where(sql`token_hash <> ''`),
     check("confirmations_total", sql`total_paise > 0`),
     check("confirmations_version", sql`cart_version >= 1`),
+    check("confirmations_budget", sql`budget_paise is null or budget_paise > 0`),
   ],
 );
 
@@ -205,11 +221,12 @@ export const orders = pgTable(
     id: uuid("id").primaryKey().defaultRandom(),
     userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
     restaurantId: text("restaurant_id").notNull().references(() => restaurants.sourceId),
-    status: orderStatusEnum("status").notNull().default("placed"),
+    status: text("status").notNull().default("placed"),
     subtotalPaise: integer("subtotal_paise").notNull(),
     totalPaise: integer("total_paise").notNull(),
     currency: text("currency").notNull().default("INR"),
     deliveryAddressSnapshot: jsonb("delivery_address_snapshot").notNull(),
+    expectedDeliveryAt: timestamp("expected_delivery_at", { withTimezone: true }),
     placedAt: timestamp("placed_at", { withTimezone: true }).notNull().defaultNow(),
     ...timestamps,
   },
@@ -217,6 +234,7 @@ export const orders = pgTable(
     index("orders_user_idx").on(t.userId),
     index("orders_user_status_idx").on(t.userId, t.status),
     check("orders_totals", sql`subtotal_paise >= 0 and total_paise >= 0`),
+    check("orders_status_valid", sql`status in ('placed','accepted','preparing','out_for_delivery','delivered','cancelled')`),
   ],
 );
 
@@ -244,11 +262,15 @@ export const orderStatusEvents = pgTable(
   {
     id: uuid("id").primaryKey().defaultRandom(),
     orderId: uuid("order_id").notNull().references(() => orders.id, { onDelete: "cascade" }),
-    status: orderStatusEnum("status").notNull(),
+    status: text("status").notNull(),
     note: text("note"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("order_events_order_idx").on(t.orderId, t.createdAt)],
+  (t) => [
+    index("order_events_order_idx").on(t.orderId, t.createdAt),
+    check("order_events_status_valid", sql`status in ('placed','accepted','preparing','out_for_delivery','delivered','cancelled')`),
+    uniqueIndex("order_events_order_status_unique").on(t.orderId, t.status),
+  ],
 );
 
 export const conversations = pgTable(

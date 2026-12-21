@@ -110,6 +110,59 @@ export const addressSchema = z
   })
   .strict();
 
+/* ---- Commerce (Phase 02) — shared by REST now and MCP in Phase 03 ---- */
+
+export const searchQuerySchema = z
+  .object({
+    city: citySchema.optional(),
+    cuisine: z.string().trim().min(1).max(60).optional(),
+    q: z.string().trim().min(1).max(120).optional(),
+    diet: dietSchema.optional(),
+    allergens: z.string().trim().max(400).optional(),
+    minPriceRupees: z.coerce.number().int().positive().max(1_000_000).optional(),
+    maxPriceRupees: z.coerce.number().int().positive().max(1_000_000).optional(),
+    minRating: z.coerce.number().min(0).max(5).optional(),
+    spiceMax: z.coerce.number().int().min(0).max(5).optional(),
+    maxEtaMinutes: z.coerce.number().int().positive().max(600).optional(),
+    includeUnavailable: z.enum(["true", "false"]).transform((v) => v === "true").optional(),
+    sort: z.enum(["rating", "eta", "priceAsc", "priceDesc"]).optional(),
+    page: z.coerce.number().int().min(1).default(1),
+    limit: z.coerce.number().int().min(1).max(50).default(20),
+  })
+  .strict()
+  .refine(
+    (v) => v.minPriceRupees === undefined || v.maxPriceRupees === undefined || v.minPriceRupees <= v.maxPriceRupees,
+    "minPriceRupees must be <= maxPriceRupees",
+  );
+
+export const addCartItemSchema = z
+  .object({
+    dishId: z.string().regex(/^D\d+$/, "Invalid dish id"),
+    quantity: z.number().int().min(1).max(99).default(1),
+  })
+  .strict();
+
+export const setQuantitySchema = z.object({ quantity: z.number().int().min(0).max(99) }).strict();
+
+export const previewOrderSchema = z
+  .object({
+    // Optional stricter request ceiling in whole rupees. It can only tighten,
+    // never raise, the profile budget (see SafetyPolicyService).
+    budget: z.number().int().positive().max(1_000_000).optional(),
+  })
+  .strict()
+  .default({});
+
+export const confirmationTokenSchema = z.object({ confirmationToken: z.string().min(20).max(200) }).strict();
+
+export const placeOrderSchema = confirmationTokenSchema;
+export const highValueConfirmSchema = confirmationTokenSchema;
+
+export const cancelOrderSchema = z.object({ reason: z.string().trim().max(200).optional() }).strict().default({});
+
+export type SearchQuery = z.infer<typeof searchQuerySchema>;
+export type PreviewOrderInput = z.infer<typeof previewOrderSchema>;
+
 export type RegisterInput = z.infer<typeof registerSchema>;
 export type ProfileUpdateInput = z.infer<typeof profileUpdateSchema>;
 export type EvalTokenInput = z.infer<typeof evalTokenSchema>;
