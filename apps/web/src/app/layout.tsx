@@ -1,0 +1,31 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import "./globals.css";
+
+export const metadata: Metadata = {
+  title: "Twiggy Genie — order food in your own words",
+  description: "Twiggy Genie lets you order food using natural language, with deterministic dietary and allergen safety enforced by the backend.",
+};
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en">
+      <body>
+        <header className="topbar">
+          <Link href="/" className="brand" aria-label="Twiggy Genie home">
+            <span className="brand-mark" aria-hidden="true">T</span> Twiggy&nbsp;Genie
+          </Link>
+          <nav aria-label="Primary">
+            <Link href="/login">Log in</Link>
+            <Link href="/register">Register</Link>
+            <Link href="/profile">Profile</Link>
+          </nav>
+        </header>
+        <main>{children}</main>
+        <footer>
+          <p>Phase 01 foundation — accounts, profiles and addresses. Conversational ordering arrives in later phases.</p>
+        </footer>
+      </body>
+    </html>
+  );
+}
