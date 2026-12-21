@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { apiFetch, getStoredToken } from "@/lib/api";
+import { apiFetch } from "@/lib/api";
 
 interface Dish {
   id: string;
@@ -61,11 +61,6 @@ export default function RestaurantsPage() {
   }, [filters]);
 
   useEffect(() => {
-    if (!getStoredToken()) {
-      setLoading(false);
-      setError("Please log in to browse restaurants with your dietary profile applied.");
-      return;
-    }
     void load();
   }, [load]);
 

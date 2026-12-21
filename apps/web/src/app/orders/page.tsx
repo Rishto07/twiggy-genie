@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { apiFetch, getStoredToken } from "@/lib/api";
+import { apiFetch } from "@/lib/api";
 
 interface OrderSummary {
   id: string;
@@ -36,14 +36,6 @@ export default function OrdersPage() {
     void load();
   }, [load]);
 
-  if (!getStoredToken()) {
-    return (
-      <>
-        <h1>Your orders</h1>
-        <p>Please <Link href="/login">log in</Link> to see your orders.</p>
-      </>
-    );
-  }
   if (loading) return <p>Loading orders…</p>;
 
   return (

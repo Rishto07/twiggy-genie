@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { apiFetch, storeToken } from "@/lib/api";
+import { apiFetch } from "@/lib/api";
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -18,12 +18,11 @@ export default function RegisterPage() {
       const payload: Record<string, string> = { email: form.email, password: form.password };
       if (form.displayName.trim()) payload.displayName = form.displayName.trim();
       if (form.city.trim()) payload.city = form.city.trim();
-      const data = await apiFetch<{ token: string }>("/api/auth/register", {
+      await apiFetch("/api/auth/register", {
         method: "POST",
         body: JSON.stringify(payload),
       });
-      storeToken(data.token);
-      router.push("/profile");
+      router.push("/genie");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not register");
     } finally {

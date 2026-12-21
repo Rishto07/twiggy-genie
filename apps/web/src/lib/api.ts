@@ -1,23 +1,18 @@
 export const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:4000";
 
-export function getStoredToken(): string | null {
-  if (typeof window === "undefined") return null;
-  return window.localStorage.getItem("tg_token");
-}
-export function storeToken(token: string): void {
-  window.localStorage.setItem("tg_token", token);
-}
-export function clearToken(): void {
-  window.localStorage.removeItem("tg_token");
-}
-
+/**
+ * Browser auth is the httpOnly tg_session cookie (set by /api/auth/login and
+ * /register). No token is kept in web storage. Mutations carry the custom
+ * X-TG-Request header the API requires for cookie-authenticated requests (CSRF).
+ * API/MCP bearer tokens remain available to non-browser clients.
+ */
 export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const token = getStoredToken();
   const res = await fetch(`${API_BASE_URL}${path}`, {
     ...init,
+    credentials: "include",
     headers: {
       "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      "X-TG-Request": "1",
       ...(init.headers ?? {}),
     },
   });
@@ -26,4 +21,45 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
     throw new Error(data?.error?.message ?? `Request failed (${res.status})`);
   }
   return data;
+}
+
+/** Streaming fetch for SSE endpoints: invokes onEvent for each JSON event object. */
+export async function apiStream(
+  path: string,
+  body: unknown,
+  onEvent: (event: Record<string, unknown>) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const res = await fetch(`${API_BASE_URL}${path}`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json", "X-TG-Request": "1" },
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!res.ok || !res.body) {
+    const data = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
+    throw new Error(data?.error?.message ?? `Request failed (${res.status})`);
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let idx: number;
+    while ((idx = buffer.indexOf("\n\n")) >= 0) {
+      const chunk = buffer.slice(0, idx);
+      buffer = buffer.slice(idx + 2);
+      const line = chunk.split("\n").find((l) => l.startsWith("data:"));
+      if (line) {
+        try {
+          onEvent(JSON.parse(line.slice(5).trim()) as Record<string, unknown>);
+        } catch {
+          // ignore malformed keep-alive frames
+        }
+      }
+    }
+  }
 }

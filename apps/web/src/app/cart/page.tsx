@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { apiFetch, getStoredToken } from "@/lib/api";
+import { apiFetch } from "@/lib/api";
 
 interface CartItem {
   dishId: string;
@@ -105,14 +105,6 @@ export default function CartPage() {
     }
   }
 
-  if (!getStoredToken()) {
-    return (
-      <>
-        <h1>Your cart</h1>
-        <p>Please <Link href="/login">log in</Link> to see your cart.</p>
-      </>
-    );
-  }
   if (loading) return <p>Loading cart…</p>;
   if (!cart) return <p className="error" role="alert">{error ?? "Cart unavailable"}</p>;
 

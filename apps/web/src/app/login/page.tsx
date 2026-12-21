@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { apiFetch, storeToken } from "@/lib/api";
+import { apiFetch } from "@/lib/api";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -16,12 +16,11 @@ export default function LoginPage() {
     setBusy(true);
     setError(null);
     try {
-      const data = await apiFetch<{ token: string }>("/api/auth/login", {
+      await apiFetch("/api/auth/login", {
         method: "POST",
         body: JSON.stringify({ email, password }),
       });
-      storeToken(data.token);
-      router.push("/profile");
+      router.push("/genie");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not log in");
     } finally {

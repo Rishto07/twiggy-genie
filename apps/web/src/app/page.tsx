@@ -12,7 +12,7 @@ export default function HomePage() {
       </p>
       <p>
         <Link href="/register">Create your account</Link> · <Link href="/login">Log in</Link> ·{" "}
-        <Link href="/profile">Set up your profile</Link>
+        <Link href="/genie">Chat with Genie</Link> · <Link href="/profile">Set up your profile</Link>
       </p>
 
       <section aria-labelledby="status-heading">

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { apiFetch, clearToken, getStoredToken } from "@/lib/api";
+import { apiFetch } from "@/lib/api";
 
 interface ProfileView {
   displayName: string | null;
@@ -113,19 +113,19 @@ export default function ProfilePage() {
     } catch {
       // Token may already be expired; clear locally regardless.
     }
-    clearToken();
     router.push("/login");
   }
 
-  if (!getStoredToken()) {
+  if (loading) return <p>Loading your profile…</p>;
+  if (!me) {
     return (
       <>
         <h1>Your profile</h1>
+        {error ? <p className="error" role="alert">{error}</p> : null}
         <p>Please <a href="/login">log in</a> or <a href="/register">register</a> to manage your preferences.</p>
       </>
     );
   }
-  if (loading) return <p>Loading your profile…</p>;
 
   return (
     <>

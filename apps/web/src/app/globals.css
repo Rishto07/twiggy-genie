@@ -52,3 +52,14 @@ button.secondary { background: transparent; color: var(--accent-dark); border: 1
 .error { color: var(--error); font-family: system-ui, sans-serif; }
 .muted { color: var(--muted); }
 ul.clean { list-style: none; padding: 0; display: grid; gap: .6rem; }
+.genie-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr) 300px; gap: 1.25rem; align-items: start; }
+.genie-side, .genie-cart { position: sticky; top: 5rem; display: grid; gap: .75rem; }
+.genie-messages { display: grid; gap: .75rem; max-height: 55vh; overflow-y: auto; padding-right: .25rem; margin: 1rem 0; }
+.msg-user { justify-self: end; background: var(--ink); color: var(--cream); border-radius: 14px 14px 4px 14px; padding: .6rem 1rem; max-width: 80%; }
+.msg-assistant { justify-self: start; background: var(--paper); border: 1px solid var(--line); border-radius: 14px 14px 14px 4px; padding: .6rem 1rem; max-width: 85%; }
+.msg-user p, .msg-assistant p { margin: 0; white-space: pre-wrap; }
+.tool-trace { font-family: system-ui, sans-serif; font-size: .85rem; color: var(--muted); }
+@media (max-width: 1024px) {
+  .genie-layout { grid-template-columns: 1fr; }
+  .genie-side, .genie-cart { position: static; }
+}
