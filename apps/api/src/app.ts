@@ -10,6 +10,8 @@ import {
 } from "@tg/contracts";
 import { addresses, authTokens, profiles, userAllergens, users, type Db } from "@tg/database";
 import { authenticateBearer, hashPassword, hashToken, issueToken, verifyPassword } from "./auth.js";
+import { CommerceError } from "./commerce/errors.js";
+import { registerCommerceRoutes } from "./commerce/routes.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -72,7 +74,21 @@ async function saveProfile(
 
 export async function buildApp(db: Db): Promise<FastifyInstance> {
   const app = Fastify({ logger: process.env.NODE_ENV === "test" ? false : { level: "warn" } });
-  await app.register(cors, { origin: true });
+  const allowedOrigins = (process.env.CORS_ORIGINS ?? "http://127.0.0.1:3000,http://localhost:3000")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  await app.register(cors, {
+    origin: (origin, cb) => {
+      if (!origin || allowedOrigins.includes(origin)) cb(null, true);
+      else cb(new Error("Origin not allowed"), false);
+    },
+  });
+  // Authenticated responses must never be stored by intermediaries/browsers.
+  app.addHook("onSend", async (req, reply, payload) => {
+    if (req.headers.authorization) reply.header("cache-control", "no-store");
+    return payload;
+  });
   await app.register(rateLimit, { max: 600, timeWindow: "1 minute" });
 
   app.setErrorHandler((error, _req, reply) => {
@@ -81,6 +97,9 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
     }
     if (error instanceof HttpError) {
       return reply.status(error.status).send({ error: { code: error.code, message: error.message } });
+    }
+    if (error instanceof CommerceError) {
+      return reply.status(error.status).send({ error: { code: error.code, message: error.message, ...(error.details ? { details: error.details } : {}) } });
     }
     const err = error as { statusCode?: number; message?: string };
     if (err.statusCode && err.statusCode < 500) {
@@ -226,5 +245,7 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
 
   // Re-exported schemas kept tree-shakable for future routes (profile enums validation)
   void allergensSchema; void citySchema; void dietSchema;
+
+  registerCommerceRoutes(app, db);
   return app;
 }
