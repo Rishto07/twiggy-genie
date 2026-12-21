@@ -124,10 +124,22 @@ would matter in production — revisit with httpOnly cookies later); no email ve
 
 ## Current implementation status
 
-Implemented & verified (Phase 03): everything in Phase 02 plus the MCP gateway below, 40 new MCP tests
-(118 Vitest total) against a real test DB over real HTTP, 1 Playwright e2e, Inspector 2.13.0 evidence,
-lint, typecheck, production builds, green CI. Not yet: LLM agent/chat (Phase 04 uses
-`apps/api/src/mcp/client.ts`), full 40-intent NL eval runner.
+Implemented & verified (Phase 04): everything in Phase 03 plus Genie below — 135 Vitest total (17 new
+deterministic agent tests), Playwright e2e incl. cookie-session flow, lint/typecheck/builds green.
+Live-LLM NL evaluation is **blocked on a missing provider key** in this environment (script + honest
+BLOCKED report in `evals/`); not yet: full 40-intent NL eval.
+
+## Phase 04 Genie (`apps/api/src/genie/`)
+
+`provider.ts` (OpenAI-compatible streaming tool-calling; Gemini/Groq/OpenRouter/OpenAI by env),
+`policy.ts` (deterministic budget extraction, consent classification, ambiguity guards),
+`agent.ts` (loop + interception + placement), `crypto.ts` (AES-256-GCM pending-token encryption),
+`routes.ts` (conversation CRUD + SSE). The LLM loop discovers the user's real MCP tools via
+`TwiggyMcpClient` but `place_order` is filtered out — placement happens only through the consent
+controller (`executePlacement`): transactional state claim → optional high-value stage advance →
+MCP ack (if HV) → MCP place. Pending tokens are encrypted at rest, stripped from model/UI streams,
+and bound to cart version through the Phase 02 confirmation itself. Browser auth: httpOnly cookie +
+`X-TG-Request` CSRF header; MCP/REST bearer paths untouched. Sequence/state diagrams in `docs/GENIE.md`.
 
 ## Phase 03 MCP gateway (`apps/api/src/mcp/`)
 

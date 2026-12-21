@@ -132,6 +132,8 @@ state, and 18 intent-derived simulation scenarios.
 
 Reusable client for Phase 04: `apps/api/src/mcp/client.ts` (`TwiggyMcpClient`) — connects with a
 user-scoped token, typed `callTool`, sanitized metadata callback (tool/outcome/duration only), timeouts.
+Phase 04 note: `add_to_cart` also accepts an optional tighten-only `budget` (₹) ceiling, persisted on the
+cart (`budget_ceiling_paise`, migration 0002) and enforced at preview/placement — see `docs/GENIE.md`.
 
 ## MCP Inspector (tested client)
 

@@ -4,13 +4,15 @@ Order food using natural language — via a Twiggy Commerce API, a remote MCP se
 web app — with dietary, allergen, budget and confirmation safety enforced by deterministic backend code,
 never by an LLM's goodwill. Built for India AI Open 2026 (AI Engineer — Build track).
 
-**Phase 03 (this state): MCP gateway.** Everything from Phase 02 (deterministic commerce engine over
-PostgreSQL) plus a production remote MCP server at **`/mcp`** using the official
-`@modelcontextprotocol/sdk@1.32.3` Streamable HTTP transport (stateless). It exposes exactly the eight
-required tools — `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`,
-`place_order`, `track_order`, `cancel_order` — over the **same** commerce services as REST, authenticated
-by the same bearer tokens (evaluation tokens included). Verified with the official SDK client and with
-MCP Inspector 2.13.0. Full documentation: [`docs/MCP.md`](docs/MCP.md). There is no LLM agent yet (Phase 04).
+**Phase 04 (this state): Genie.** Everything from Phase 03 plus Genie, the conversational agent at
+**`/genie`**: streamed chat (SSE) over a persistent conversation state machine, an LLM tool-calling loop
+that drives the **same `/mcp` tools** through `TwiggyMcpClient` (the model cannot call `place_order`),
+deterministic ask-vs-act guards, a backend consent controller (encrypted pending confirmations, two-stage
+>₹2,000 flow), persistent tighten-only request budgets (now also enforced as a cart ceiling in commerce),
+recommendation cards + live cart in a three-column UI, and httpOnly-cookie browser sessions (bearer/eval/MCP
+flows unchanged). Provider is swappable by env (`LLM_PROVIDER/MODEL/API_KEY`). **Live-LLM evaluation is
+currently blocked — no provider key in this environment** (`evals/genie-results.json`); controller logic is
+verified by 17 deterministic mock-model tests over real MCP. Docs: [`docs/GENIE.md`](docs/GENIE.md), [`docs/MCP.md`](docs/MCP.md).
 
 Exact contracts preserved for the competition:
 MCP tools (future): `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`,
@@ -155,6 +157,11 @@ pnpm test:mcp   # real-HTTP SDK integration + adversarial + 18 hidden-test-simul
 Tool inventory, schemas, confirmation/high-value flows: [`docs/MCP.md`](docs/MCP.md); sanitized Inspector evidence: [`docs/MCP-EVIDENCE.md`](docs/MCP-EVIDENCE.md).
 Notes: no OAuth is implemented or claimed (competition bearer contract); GET /mcp without SSE Accept → 406;
 Claude Desktop/Cursor were not tested in this environment.
+
+### Genie endpoints (authenticated; browser cookie or bearer)
+`POST /api/conversations` · `GET /api/conversations` · `GET /api/conversations/:id` (detail + live cart) ·
+`POST /api/conversations/:id/messages` (SSE stream) · `POST /api/conversations/:id/confirm` (SSE; deterministic placement).
+Set `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY` (or provider key) and `GENIE_ENCRYPTION_KEY` to enable live chat — without a key Genie truthfully reports `LLM_NOT_CONFIGURED`.
 
 ## Demo account
 

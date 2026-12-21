@@ -62,6 +62,23 @@ Executed for Phase 03: baseline `pnpm test` (78) → SDK install/inspection → 
 real dataset → `pnpm test:mcp` (40 new) → full `pnpm test` → lint/typecheck/build → Inspector CLI
 tools/list + search/add/preview/place/track + rejected non-veg add → CI watched green.
 
+## Phase 04 addendum (2026-12-21, same session/model)
+
+| Task | Generated implementation | Human verification still required |
+|---|---|---|
+| Genie agent backend | Provider abstraction (OpenAI-compat streaming), deterministic policy (budget/consent/ambiguity), agent loop over real MCP, consent controller with encrypted pending tokens, SSE routes | Configure a real LLM key and run `scripts/eval/genie-eval.ts`; review provider defaults |
+| Budget persistence strengthening | `carts.budget_ceiling_paise` (migration 0002) enforced at add/set/preview/place across REST+MCP+Genie | Confirm per-dish vs total semantics match judge expectations |
+| Cookie browser sessions | httpOnly `tg_session` + CSRF header; bearer/MCP unchanged | Test on your deployment domain/TLS; consider BFF later |
+| Frontend `/genie` | 3-column UI: conversations, streaming chat + tool trace + recommendation cards + preview/confirm, live cart | Visual/keyboard/mobile QA |
+| Tests | 17 mock-model agent tests (real MCP+DB) incl. double-click, HV two-stage, stale/expired, cross-user/conv, injection-following model; E2E updated to cookie register flow + no-LLM honesty test | Live-LLM runs still needed |
+
+Failures found by tests and fixed in-phase: confirmation token leaked into `tool_completed` SSE events
+(sanitised at emit); high-value affirmative phrasing not classified (policy regex extended); id-less
+`cancel_order` impossible under MCP schema (moved to deterministic controller resolution); CORS preflight
+missing PATCH and hijacked SSE responses lacking CORS headers (both fixed, E2E-verified).
+**Live NL evaluation was NOT executed: no LLM API key exists in this environment** (`evals/genie-results.json`
+records BLOCKED, executed=0). Executed: full Vitest (135), lint, typecheck, build, Playwright (2).
+
 ## What was actually executed (not merely written)
 
 `pnpm install` · Docker PostgreSQL up · migrations on `twiggy` + `twiggy_test` · dataset ingestion ×2 (idempotent)

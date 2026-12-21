@@ -1,0 +1,25 @@
+{
+  "status": "BLOCKED",
+  "reason": "No LLM provider API key configured (LLM_API_KEY / GEMINI_API_KEY / GROQ_API_KEY / OPENAI_API_KEY / OPENROUTER_API_KEY). Live NL evaluation was NOT executed; no results are claimed.",
+  "intentsConsidered": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15
+  ],
+  "executed": 0,
+  "passed": 0,
+  "results": [],
+  "durationMs": 3
+}
