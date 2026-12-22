@@ -94,6 +94,70 @@ export function registerCommerceRoutes(app: FastifyInstance, db: Db): void {
     return trackOrder(db, userId, id);
   });
 
+  /**
+   * Live order-status stream (SSE). Authenticated subscription, ownership-scoped.
+   * The authoritative simulator is polled/advanced server-side; the stream just
+   * reports persisted state, so restarts and reconnects are safe. Ends on a
+   * terminal status (delivered/cancelled) or client disconnect.
+   */
+  app.get("/api/orders/:id/events", async (req, reply) => {
+    const userId = await requireAuth(req);
+    const { id } = uuidParam.parse(req.params);
+    await trackOrder(db, userId, id); // ownership check + current state (404 if not owned)
+    reply.hijack();
+    const headers: Record<string, string> = {
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-store",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+    };
+    const origin = req.headers.origin;
+    const allowed = (process.env.CORS_ORIGINS ?? "http://127.0.0.1:3000,http://localhost:3000").split(",").map((s) => s.trim());
+    if (origin && allowed.includes(origin)) {
+      headers["Access-Control-Allow-Origin"] = origin;
+      headers["Access-Control-Allow-Credentials"] = "true";
+      headers.Vary = "Origin";
+    }
+    reply.raw.writeHead(200, headers);
+    const send = (event: string, data: unknown) => {
+      if (!reply.raw.writableEnded) reply.raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+    let lastSignature = "";
+    let closed = false;
+    const cleanup = () => {
+      closed = true;
+      clearInterval(poll);
+      clearInterval(heartbeat);
+      clearTimeout(deadline);
+      if (!reply.raw.writableEnded) reply.raw.end();
+    };
+    req.raw.on("close", cleanup);
+    const poll = setInterval(() => {
+      void (async () => {
+        if (closed) return;
+        try {
+          const view = await trackOrder(db, userId, id);
+          const signature = `${view.order.status}:${view.history.length}`;
+          if (signature !== lastSignature) {
+            lastSignature = signature;
+            send("order_status", { order: view.order, history: view.history, nextStage: view.nextStage });
+          }
+          if (view.order.status === "delivered" || view.order.status === "cancelled") {
+            send("order_stream_end", { status: view.order.status });
+            cleanup();
+          }
+        } catch {
+          send("order_stream_error", { code: "STREAM_ERROR" });
+          cleanup();
+        }
+      })();
+    }, 2000);
+    const heartbeat = setInterval(() => {
+      if (!closed && !reply.raw.writableEnded) reply.raw.write(`: keep-alive\n\n`);
+    }, 15000);
+    const deadline = setTimeout(cleanup, 10 * 60 * 1000);
+  });
+
   app.post("/api/orders/:id/cancel", async (req) => {
     const userId = await requireAuth(req);
     const { id } = uuidParam.parse(req.params);

@@ -8,7 +8,7 @@ import {
   addressSchema, allergensSchema, citySchema, dietSchema, evalTokenSchema, loginSchema,
   profileUpdateSchema, registerSchema,
 } from "@tg/contracts";
-import { addresses, authTokens, profiles, userAllergens, users, type Db } from "@tg/database";
+import { addresses, authTokens, orders, profiles, restaurants, userAllergens, users, type Db } from "@tg/database";
 import { hashPassword, hashToken, issueToken, verifyPassword } from "./auth.js";
 import { assertCookieCsrf, clearSessionCookie, resolveIdentity, setSessionCookie } from "./auth-context.js";
 import { CommerceError } from "./commerce/errors.js";
@@ -38,6 +38,7 @@ async function getProfileView(db: Db, userId: string) {
   const allergenRows = await db.select({ allergen: userAllergens.allergen }).from(userAllergens).where(eq(userAllergens.userId, userId));
   return {
     user: { id: user.id, email: user.email, isEvalUser: user.isEvalUser },
+    preferenceMemoryEnabled: profile?.preferenceMemoryEnabled ?? true,
     profile: profile
       ? {
           displayName: profile.displayName,
@@ -199,6 +200,10 @@ export async function buildApp(db: Db, opts: BuildAppOptions = {}): Promise<Fast
   const updateProfile = async (req: FastifyRequest) => {
     const userId = await requireAuth(req);
     const body = profileUpdateSchema.parse(req.body);
+    if (body.preferenceMemoryEnabled !== undefined) {
+      await db.update(profiles).set({ preferenceMemoryEnabled: body.preferenceMemoryEnabled, updatedAt: new Date() })
+        .where(eq(profiles.userId, userId));
+    }
     await saveProfile(db, userId, {
       displayName: body.displayName,
       diet: body.diet,
@@ -210,6 +215,36 @@ export async function buildApp(db: Db, opts: BuildAppOptions = {}): Promise<Fast
   };
   app.patch("/api/profile", updateProfile);
   app.put("/api/profile", updateProfile);
+
+  /** Inspectable preference memory derived only from this user's own past orders. */
+  app.get("/api/preferences/derived", async (req) => {
+    const userId = await requireAuth(req);
+    const [profile] = await db.select().from(profiles).where(eq(profiles.userId, userId)).limit(1);
+    const history = await db
+      .select({ id: orders.id, restaurantId: orders.restaurantId, totalPaise: orders.totalPaise, placedAt: orders.placedAt, status: orders.status })
+      .from(orders)
+      .where(and(eq(orders.userId, userId), sql`${orders.status} <> 'cancelled'`))
+      .orderBy(sql`${orders.placedAt} desc`)
+      .limit(20);
+    const cuisines: Record<string, number> = {};
+    for (const order of history) {
+      const [restaurant] = await db.select({ cuisine: restaurants.cuisine }).from(restaurants).where(eq(restaurants.sourceId, order.restaurantId)).limit(1);
+      if (restaurant) cuisines[restaurant.cuisine] = (cuisines[restaurant.cuisine] ?? 0) + 1;
+    }
+    return {
+      enabled: profile?.preferenceMemoryEnabled ?? true,
+      source: "own order history only",
+      totalOrdersConsidered: history.length,
+      favouriteCuisines: Object.entries(cuisines).sort((a, b) => b[1] - a[1]).map(([cuisine, count]) => ({ cuisine, count })),
+      recentOrders: history.slice(0, 5),
+    };
+  });
+
+  app.delete("/api/preferences/memory", async (req) => {
+    const userId = await requireAuth(req);
+    await db.update(profiles).set({ preferenceMemoryEnabled: false, updatedAt: new Date() }).where(eq(profiles.userId, userId));
+    return { ok: true, enabled: false };
+  });
 
   app.get("/api/addresses", async (req) => {
     const userId = await requireAuth(req);

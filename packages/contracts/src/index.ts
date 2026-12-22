@@ -82,6 +82,7 @@ export const profileUpdateSchema = z
     city: citySchema.optional(),
     budget: z.number().int().positive().max(1_000_000).nullable().optional(),
     allergens: allergensSchema.optional(),
+    preferenceMemoryEnabled: z.boolean().optional(),
   })
   .strict()
   .refine((v) => Object.keys(v).length > 0, "No fields to update");

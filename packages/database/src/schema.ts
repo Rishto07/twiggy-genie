@@ -32,6 +32,8 @@ export const profiles = pgTable("profiles", {
   diet: dietEnum("diet"),
   city: text("city"),
   budgetPaise: integer("budget_paise"),
+  /** User-scoped, inspectable preference memory; derived only from this user's real orders. */
+  preferenceMemoryEnabled: boolean("preference_memory_enabled").notNull().default(true),
   ...timestamps,
 }, () => [check("profiles_budget_pos", sql`budget_paise is null or budget_paise > 0`)]);
 

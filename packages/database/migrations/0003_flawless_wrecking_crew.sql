@@ -1,0 +1,1 @@
+ALTER TABLE "profiles" ADD COLUMN "preference_memory_enabled" boolean DEFAULT true NOT NULL;
