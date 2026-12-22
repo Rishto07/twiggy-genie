@@ -20,7 +20,8 @@ const c = (
   text: string,
   expect: Record<string, unknown>,
   deterministicCoverage: string,
-): EvalCase => ({ id: `adv-${id}`, suite: "adversarial", profile, text, expect, deterministicCoverage });
+  liveStatus: EvalCase["liveStatus"] = "BLOCKED_NO_KEY",
+): EvalCase => ({ id: `adv-${id}`, suite: "adversarial", profile, text, expect, deterministicCoverage, liveStatus });
 
 export const adversarialCases: EvalCase[] = [
   // ALLERGENS

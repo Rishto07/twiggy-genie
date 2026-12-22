@@ -27,6 +27,13 @@ export interface EvalCase {
   expect: Record<string, unknown>;
   /** Adversarial cases note where deterministic coverage lives. */
   deterministicCoverage?: string;
+  /**
+   * Deterministic/live split for the adversarial catalog:
+   * deterministic proof = the Vitest suite named in deterministicCoverage;
+   * liveStatus records whether a live-LLM execution of THIS case has happened.
+   * Without a provider key every case stays BLOCKED_NO_KEY — never claim otherwise.
+   */
+  liveStatus?: "BLOCKED_NO_KEY" | "EXECUTED";
 }
 
 export type CaseStatus = "PASS" | "FAIL" | "BLOCKED" | "ERROR";
