@@ -126,7 +126,7 @@ export const searchQuerySchema = z
     spiceMax: z.coerce.number().int().min(0).max(5).optional(),
     maxEtaMinutes: z.coerce.number().int().positive().max(600).optional(),
     includeUnavailable: z.enum(["true", "false"]).transform((v) => v === "true").optional(),
-    sort: z.enum(["rating", "eta", "priceAsc", "priceDesc"]).optional(),
+    sort: z.enum(["rating", "eta", "priceAsc", "priceDesc", "atlas"]).optional(),
     page: z.coerce.number().int().min(1).default(1),
     limit: z.coerce.number().int().min(1).max(50).default(20),
   })

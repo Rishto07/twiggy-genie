@@ -5,6 +5,7 @@ import { dishes, restaurants, type Db } from "@tg/database";
 import { getUserContext, type UserContext } from "./context.js";
 import { notFound } from "./errors.js";
 import { dishView, evaluateDish, type DishRow } from "./safety.js";
+import { rankRestaurantResults } from "./atlas.js";
 
 function latLng(row: { lat: string; lng: string }): LatLng {
   return { lat: Number(row.lat), lng: Number(row.lng) };
@@ -82,6 +83,7 @@ export async function searchRestaurants(db: Db, userId: string, query: SearchQue
     .filter((x) => query.maxEtaMinutes === undefined || x.eta.etaMinutes <= query.maxEtaMinutes);
 
   const byId = (a: string, b: string) => a.localeCompare(b);
+  let atlasMeta: Map<string, { score: number; why: string[] }> | null = null;
   switch (query.sort) {
     case "eta":
       results.sort((a, b) => a.eta.etaMinutes - b.eta.etaMinutes || byId(a.restaurant.sourceId, b.restaurant.sourceId));
@@ -92,6 +94,16 @@ export async function searchRestaurants(db: Db, userId: string, query: SearchQue
     case "priceDesc":
       results.sort((a, b) => b.minPrice - a.minPrice || byId(a.restaurant.sourceId, b.restaurant.sourceId));
       break;
+    case "atlas": {
+      // Transparent weighted ranking (see atlas.ts): stable, auditable, deterministic.
+      const ranked = rankRestaurantResults(results);
+      const position = new Map(ranked.map((x, i) => [x.restaurant.sourceId, i]));
+      atlasMeta = new Map(ranked.map((x) => [x.restaurant.sourceId, { score: x.atlasScore, why: x.atlasWhy }]));
+      results.sort(
+        (a, b) => (position.get(a.restaurant.sourceId) ?? 0) - (position.get(b.restaurant.sourceId) ?? 0) || byId(a.restaurant.sourceId, b.restaurant.sourceId),
+      );
+      break;
+    }
     default:
       results.sort(
         (a, b) =>
@@ -114,6 +126,9 @@ export async function searchRestaurants(db: Db, userId: string, query: SearchQue
     pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) },
     restaurants: slice.map((x) => ({
       ...restaurantView(x.restaurant, x.eta),
+      ...(atlasMeta?.get(x.restaurant.sourceId)
+        ? { atlas: atlasMeta.get(x.restaurant.sourceId) }
+        : {}),
       dishes: x.matched.map((d) => dishView(d, ctx, extraAllergens)),
     })),
   };
