@@ -4,7 +4,14 @@ Order food using natural language — via a Twiggy Commerce API, a remote MCP se
 web app — with dietary, allergen, budget and confirmation safety enforced by deterministic backend code,
 never by an LLM's goodwill. Built for India AI Open 2026 (AI Engineer — Build track).
 
-**Phase 04 (this state): Genie.** Everything from Phase 03 plus Genie, the conversational agent at
+**Phase 06 (this state): Ascension.** Adds Hinglish constraint/consent parsing, live pushed order
+tracking (SSE), preference memory ("order my usual", inspectable and disableable), voice input in the
+Genie UI, a production deployment blueprint (`render.yaml`, Dockerfiles, `docs/DEPLOYMENT.md`), and a
+corrected evaluation methodology (v2, positive-evidence scoring) that honestly re-scores the Phase 05
+evidence. **Public deployment is blocked in this environment** (no hosting credentials); everything else
+is verified locally. See the Phase 06 report.
+
+**Phase 04: Genie.** Everything from Phase 03 plus Genie, the conversational agent at
 **`/genie`**: streamed chat (SSE) over a persistent conversation state machine, an LLM tool-calling loop
 that drives the **same `/mcp` tools** through `TwiggyMcpClient` (the model cannot call `place_order`),
 deterministic ask-vs-act guards, a backend consent controller (encrypted pending confirmations, two-stage
@@ -181,6 +188,15 @@ Tokens:                  141,274 total · 3,622 average per executed case
 Cost:                    unavailable (free tier; no provider pricing configured)
 Deterministic suites:    156 Vitest passed · 5 Playwright passed
 ```
+
+### Methodology audit (Phase 06) — read alongside the numbers above
+
+The Phase 05 scoring passed cases whose expectations were all negative (e.g. "no peanut in
+ordered dishes") even when the agent did nothing: **0 orders were placed in the whole run** and many
+cases had 0 tool calls. Under the corrected v2 methodology (positive evidence required per case class:
+clarification/refusal/confirmation/high-value/constraint), the *same recorded evidence* re-scores as
+**10 PASS · 19 FAIL · 11 NEEDS_RERUN** (`evals/baseline-v2-rescored.json`). The v1 numbers are preserved
+above but should not be read as task success. A fresh v2 live run is required for a trustworthy headline.
 
 Harness: `pnpm eval:genie [--limit N --case 1,2 --concurrency N --resume --output file]` and
 `pnpm eval:genie:adversarial`. Reports: `evals/baseline-report.md`, `evals/final-report.md`,

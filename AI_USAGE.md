@@ -99,6 +99,20 @@ Executed with Groq `openai/gpt-oss-20b`: tool-calling smoke test (streamed args,
 not over-ask on natural vague-but-actionable phrasing, and re-run the adversarial suite when quota allows.
 No mock-model result is used as live evidence; the mock suite remains labelled as mechanism tests.
 
+## Phase 06 addendum (2026-12-22, same session/model)
+
+| Task | Generated implementation | Human verification still required |
+|---|---|---|
+| Methodology audit | v2 scoring (positive evidence per case class) + `scripts/eval/rescore.ts`; same Phase 05 evidence re-scores 10 PASS / 19 FAIL / 11 NEEDS_RERUN (old 39 preserved) | Agree with the v2 interpretation; a fresh v2 live run is needed |
+| Hinglish | Normalisation + Hindi/Devanagari digits, budget/allergen/diet/ETA/spice/quantity/consent parsing, 7 unit tests, 6 live LLM scenarios (5 PASS, 1 safe non-placement) | Native-speaker review of phrasings |
+| Live tracking | Authenticated SSE `/api/orders/:id/events` (ownership-scoped, restart-safe) + UI subscription, tested |
+| Preference memory | "order my usual" rebuilds last order via MCP with revalidation, inspectable/disableable derived preferences (`/api/preferences/derived`), migration 0003 | Review the revalidation UX |
+| Voice | Web Speech API input (editable transcript, stop/cancel, no auto-send), optional TTS, honest unsupported fallback; browser fallback test passes | Real-microphone test in Chrome |
+| Deployment | `Dockerfile.api`, `Dockerfile.web`, `render.yaml`, `docs/DEPLOYMENT.md` | **Public deployment was NOT performed**: no hosting credentials exist here; a human must deploy |
+
+Executed this phase: baseline Vitest, 168 Vitest final, lint, typecheck, build, 5 Playwright passed (+1 skipped
+because an LLM is configured), live Hinglish eval (5/6), SSE tracking test, deployed-endpoint tests **not possible**.
+
 ## What was actually executed (not merely written)
 
 `pnpm install` · Docker PostgreSQL up · migrations on `twiggy` + `twiggy_test` · dataset ingestion ×2 (idempotent)

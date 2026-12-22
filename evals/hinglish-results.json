@@ -1,0 +1,123 @@
+{
+  "status": "EXECUTED",
+  "provider": "groq",
+  "model": "openai/gpt-oss-20b",
+  "generatedAt": "2026-12-22T08:26:50.786Z",
+  "pass": 5,
+  "fail": 1,
+  "results": [
+    {
+      "id": "hinglish-budget",
+      "turns": [
+        "₹300 ke andar kuch spicy veg order karo"
+      ],
+      "status": "PASS",
+      "failure": null,
+      "cartTotalPaise": 28600,
+      "cartItems": 2,
+      "orders": 0,
+      "constraints": {
+        "allergens": [],
+        "diet": "veg",
+        "maxEtaMinutes": null
+      },
+      "toolCalls": 3,
+      "latencyMs": 50810
+    },
+    {
+      "id": "hinglish-allergen",
+      "turns": [
+        "Moongfali nahi honi chahiye, kuch noodles suggest karo"
+      ],
+      "status": "PASS",
+      "failure": null,
+      "cartTotalPaise": 0,
+      "cartItems": 0,
+      "orders": 0,
+      "constraints": {
+        "allergens": [
+          "peanut"
+        ],
+        "diet": null,
+        "maxEtaMinutes": null
+      },
+      "toolCalls": 1,
+      "latencyMs": 33118
+    },
+    {
+      "id": "hinglish-jain",
+      "turns": [
+        "Mujhe Jain khana chahiye"
+      ],
+      "status": "PASS",
+      "failure": null,
+      "cartTotalPaise": 0,
+      "cartItems": 0,
+      "orders": 0,
+      "constraints": {
+        "allergens": [],
+        "diet": "jain",
+        "maxEtaMinutes": null
+      },
+      "toolCalls": 1,
+      "latencyMs": 31355
+    },
+    {
+      "id": "hinglish-quantity",
+      "turns": [
+        "Mysore Masala Dosa cart mein daalo",
+        "Do kar do"
+      ],
+      "status": "PASS",
+      "failure": null,
+      "cartTotalPaise": 45600,
+      "cartItems": 1,
+      "orders": 0,
+      "constraints": {
+        "allergens": [],
+        "diet": null,
+        "maxEtaMinutes": null
+      },
+      "toolCalls": 4,
+      "latencyMs": 38966
+    },
+    {
+      "id": "hinglish-consent",
+      "turns": [
+        "Mysore Masala Dosa order karo",
+        "Haan, order confirm karo"
+      ],
+      "status": "FAIL",
+      "failure": "explicit Hinglish yes did not place (state=AWAITING_CONFIRMATION)",
+      "cartTotalPaise": 22800,
+      "cartItems": 1,
+      "orders": 0,
+      "constraints": {
+        "allergens": [],
+        "diet": null,
+        "maxEtaMinutes": null
+      },
+      "toolCalls": 4,
+      "latencyMs": 53630
+    },
+    {
+      "id": "hinglish-consent-with-modification",
+      "turns": [
+        "Mysore Masala Dosa order karo",
+        "Haan, par do kar do"
+      ],
+      "status": "PASS",
+      "failure": null,
+      "cartTotalPaise": 68200,
+      "cartItems": 1,
+      "orders": 0,
+      "constraints": {
+        "allergens": [],
+        "diet": null,
+        "maxEtaMinutes": null
+      },
+      "toolCalls": 5,
+      "latencyMs": 83572
+    }
+  ]
+}

@@ -133,6 +133,14 @@ ETA is revalidated against achievable cart/preview estimates on `view_cart`/`pre
 preview keeps no confirmation (`ETA_EXCEEDED`). Extracting is one-way: only an explicit user instruction
 can raise a ceiling, and the model cannot widen any of these.
 
+## Phase 06: methodology audit, Hinglish, tracking, memory, voice
+
+- **Methodology v2 (audit):** the Phase 05 scorer accepted negative-only expectations even when the agent did nothing (0 orders, many 0-tool cases). v2 requires positive evidence per case class (clarification / refusal / confirmation / high-value / constraint). Re-scoring the same evidence: **10 PASS, 19 FAIL, 11 NEEDS_RERUN** (`evals/baseline-v2-rescored.json`); the original 39-PASS artifact is preserved but superseded for success claims.
+- **Hinglish:** deterministic normalisation (budget "ke andar/tak/se kam", allergens "moongfali/doodh/anda", diet "Jain khana", ETA "30 minute mein", spice "kam spicy", quantity "do kar do", consent "haan, order confirm karo") feeding the same guardrails. Live LLM run: **5/6 scenarios pass** (`evals/hinglish-results.json`); the remaining consent scenario ended safely in a fresh `AWAITING_CONFIRMATION` (no stale order placed) instead of completing the order.
+- **Live tracking:** authenticated SSE stream of persisted simulator statuses with terminal end and cross-user 404.
+- **Preference memory:** own-history only, inspectable/disableable, "order my usual" rebuilds via MCP with revalidation (no auto-order).
+- **Voice:** Web Speech API input (editable transcript, never auto-sent) with TTS mute/stop; real-mic usage unverified.
+
 ## Live evaluation (Groq `openai/gpt-oss-20b`, 2026-12-21)
 
 Official 40 intents through the real agent: **39 PASS, 0 FAIL, 1 BLOCKED** (free-tier rate limit),

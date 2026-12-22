@@ -122,6 +122,15 @@ would matter in production — revisit with httpOnly cookies later); no email ve
   `null`/missing ⇒ unknown ⇒ unsafe for restricted users. Documented conservatively in `docs/DATASET.md`.
 - **Dataset not committed**: its README grants no redistribution rights. Ingestion is one download + one command.
 
+## Phase 06 additions
+
+- **Hinglish**: deterministic normalisation before every constraint/consent extractor (same safety rules; ambiguous affirmatives are never consent).
+- **Live order tracking**: `GET /api/orders/:id/events` authenticated SSE; the authoritative simulator is read/advanced server-side and the stream only reports persisted state (restart-safe, ownership-scoped, ends on terminal status). The web tracking page subscribes and falls back to refresh.
+- **Preference memory**: derived solely from the user's own orders, inspectable at `GET /api/preferences/derived`, disableable (`DELETE /api/preferences/memory`, `profiles.preference_memory_enabled`). "Order my usual" rebuilds the cart through MCP with full revalidation; it never reorders without preview + consent.
+- **Voice input (web)**: Web Speech API with visible recording state, stop/cancel, editable transcript (never auto-sent), optional speech synthesis with mute; unsupported browsers get an explicit fallback.
+- **Evaluation methodology v2**: positive-evidence scoring per case class; the Phase 05 evidence re-scores 10/19/11 (PASS/FAIL/NEEDS_RERUN) versus the reported 39 PASS, which had accepted vacuous no-ops. Old artifacts preserved.
+- **Deployment artifacts**: Dockerfiles for API and web, `render.yaml` blueprint, `docs/DEPLOYMENT.md`. Public deployment is blocked here (no hosting credentials) and is not claimed.
+
 ## Current implementation status
 
 Implemented & verified (Phase 05): everything in Phase 04 plus request-constraint persistence
