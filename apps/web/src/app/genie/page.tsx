@@ -29,6 +29,25 @@ interface TraceEntry { tool: string; ok: boolean; durationMs?: number; errorCode
 
 const inr = (paise: number) => `₹${(paise / 100).toLocaleString("en-IN")}`;
 
+interface SpeechRecognitionLike {
+  lang: string;
+  interimResults: boolean;
+  continuous: boolean;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onerror: ((event: { error: string }) => void) | null;
+  onend: (() => void) | null;
+}
+type SpeechCtor = new () => SpeechRecognitionLike;
+
+function getSpeechRecognition(): SpeechCtor | null {
+  if (typeof window === "undefined") return null;
+  const w = window as unknown as { SpeechRecognition?: SpeechCtor; webkitSpeechRecognition?: SpeechCtor };
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
+}
+
 export default function GeniePage() {
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -43,6 +62,52 @@ export default function GeniePage() {
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const lastAssistantRef = useRef("");
+  const [voiceState, setVoiceState] = useState<"idle" | "recording">("idle");
+  const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
+  const [speakReplies, setSpeakReplies] = useState(false);
+
+  function startVoice() {
+    const Ctor = getSpeechRecognition();
+    if (!Ctor) {
+      setVoiceNotice("Voice input isn't supported in this browser. Type your message instead.");
+      return;
+    }
+    const rec = new Ctor();
+    rec.lang = "en-IN";
+    rec.interimResults = true;
+    rec.continuous = false;
+    // Transcript lands in the editable input; it is never submitted or ordered automatically.
+    rec.onresult = (event) => {
+      let transcript = "";
+      for (let i = 0; i < event.results.length; i++) transcript += event.results[i]?.[0]?.transcript ?? "";
+      setInput(transcript);
+    };
+    rec.onerror = (event) => {
+      setVoiceNotice(event.error === "not-allowed" ? "Microphone permission was denied." : `Voice input error: ${event.error}`);
+      setVoiceState("idle");
+    };
+    rec.onend = () => setVoiceState("idle");
+    recognitionRef.current = rec;
+    setVoiceNotice("Listening… speak now. Review and edit the transcript before sending.");
+    rec.start();
+    setVoiceState("recording");
+  }
+  function stopVoice() {
+    recognitionRef.current?.stop();
+    setVoiceState("idle");
+  }
+  function cancelVoice() {
+    recognitionRef.current?.abort();
+    recognitionRef.current = null;
+    setInput("");
+    setVoiceState("idle");
+    setVoiceNotice(null);
+  }
+  function stopSpeaking() {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel();
+  }
 
   const refreshCart = useCallback(async () => {
     try {
@@ -114,6 +179,7 @@ export default function GeniePage() {
     const type = String(event.type ?? "");
     if (type === "assistant_text_delta") {
       const text = String(event.text ?? "");
+      lastAssistantRef.current += text;
       setMessages((prev) => {
         const last = prev[prev.length - 1];
         if (last?.role === "assistant" && last.content) {
@@ -187,6 +253,10 @@ export default function GeniePage() {
         setCheckoutState("CONFIRMATION_EXPIRED");
       }
     } else if (type === "message_completed") {
+      if (speakReplies && typeof window !== "undefined" && "speechSynthesis" in window && lastAssistantRef.current.trim()) {
+        window.speechSynthesis.speak(new SpeechSynthesisUtterance(lastAssistantRef.current));
+      }
+      lastAssistantRef.current = "";
       void loadConversations();
     }
   }
@@ -196,6 +266,7 @@ export default function GeniePage() {
     if (!trimmed || busy) return;
     setError(null);
     setInput("");
+    lastAssistantRef.current = "";
     setMessages((prev) => [...prev, { role: "user", content: trimmed }]);
     let conversationId = activeId;
     try {
@@ -359,10 +430,27 @@ export default function GeniePage() {
             Message Genie
             <input value={input} onChange={(e) => setInput(e.target.value)} placeholder="Something spicy vegetarian under ₹300…" aria-label="Message Genie" />
           </label>
-          <button type="submit" disabled={busy}>{busy ? "Working…" : "Send"}</button>
-          {busy ? (
-            <button type="button" className="secondary" onClick={() => abortRef.current?.abort()}>Stop</button>
-          ) : null}
+          <div>
+            <button type="submit" disabled={busy}>{busy ? "Working…" : "Send"}</button>{" "}
+            {busy ? (
+              <button type="button" className="secondary" onClick={() => abortRef.current?.abort()}>Stop</button>
+            ) : null}{" "}
+            {voiceState === "idle" ? (
+              <button type="button" className="secondary" onClick={startVoice} aria-label="Start voice input">🎤 Voice</button>
+            ) : (
+              <>
+                <span role="status" aria-live="polite">● Recording</span>{" "}
+                <button type="button" className="secondary" onClick={stopVoice}>Stop</button>{" "}
+                <button type="button" className="secondary" onClick={cancelVoice}>Cancel</button>
+              </>
+            )}{" "}
+            <label style={{ display: "inline-flex", gap: ".35rem", alignItems: "center" }}>
+              <input type="checkbox" checked={speakReplies} onChange={(e) => { setSpeakReplies(e.target.checked); if (!e.target.checked) stopSpeaking(); }} />
+              Speak replies
+            </label>{" "}
+            <button type="button" className="secondary" onClick={stopSpeaking} aria-label="Stop speaking">Mute</button>
+          </div>
+          {voiceNotice ? <p className="muted" role="status">{voiceNotice}</p> : null}
         </form>
       </section>
 

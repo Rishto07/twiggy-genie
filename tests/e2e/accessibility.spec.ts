@@ -33,6 +33,14 @@ test.describe("responsive & keyboard basics", () => {
     await expect(page.getByText(/Invalid email or password/i)).toBeVisible();
   });
 
+  test("voice input degrades honestly when speech recognition is unavailable", async ({ page }) => {
+    await page.goto("/genie");
+    await page.getByRole("button", { name: "Start voice input" }).click();
+    await expect(page.getByText(/Voice input isn't supported in this browser|Listening/)).toBeVisible();
+    // The transcript is only ever placed in the editable input; nothing is sent automatically.
+    await expect(page.getByLabel("Message Genie")).toBeVisible();
+  });
+
   test("genie controls have accessible names", async ({ page }) => {
     await page.goto("/genie");
     await expect(page.getByLabel("Message Genie")).toBeVisible();

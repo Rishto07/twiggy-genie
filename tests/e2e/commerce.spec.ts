@@ -1,7 +1,18 @@
 import { expect, test } from "@playwright/test";
 
+import fs from "node:fs";
+import path from "node:path";
+
 const uniqueEmail = () => `e2e-${Date.now()}-${Math.floor(Math.random() * 1e6)}@example.com`;
-const hasLlmKey = Boolean(process.env.LLM_API_KEY || process.env.GEMINI_API_KEY || process.env.GROQ_API_KEY || process.env.OPENAI_API_KEY || process.env.OPENROUTER_API_KEY);
+function dotenvHasKey(): boolean {
+  try {
+    const env = fs.readFileSync(path.resolve(process.cwd(), ".env"), "utf8");
+    return /^(LLM_API_KEY|GEMINI_API_KEY|GROQ_API_KEY|OPENAI_API_KEY|OPENROUTER_API_KEY)=.+$/m.test(env);
+  } catch {
+    return false;
+  }
+}
+const hasLlmKey = Boolean(process.env.LLM_API_KEY || process.env.GEMINI_API_KEY || process.env.GROQ_API_KEY || process.env.OPENAI_API_KEY || process.env.OPENROUTER_API_KEY) || dotenvHasKey();
 
 test("register (cookie session) → set veg profile → browse menu → add → preview → place → track", async ({ page }) => {
   const email = uniqueEmail();

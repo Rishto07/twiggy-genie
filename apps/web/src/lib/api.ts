@@ -11,7 +11,8 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
     ...init,
     credentials: "include",
     headers: {
-      "Content-Type": "application/json",
+      // Fastify rejects a JSON content-type with an empty body (e.g. DELETE).
+      ...(init.body !== undefined && init.body !== null ? { "Content-Type": "application/json" } : {}),
       "X-TG-Request": "1",
       ...(init.headers ?? {}),
     },

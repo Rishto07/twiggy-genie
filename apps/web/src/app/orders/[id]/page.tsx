@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { apiFetch } from "@/lib/api";
+import { API_BASE_URL, apiFetch } from "@/lib/api";
 
 interface TrackResponse {
   order: {
@@ -49,6 +49,29 @@ export default function TrackOrderPage() {
     void load();
   }, [load]);
 
+  // Live pushed updates via authenticated SSE; falls back to manual/polled refresh.
+  const [live, setLive] = useState(false);
+  useEffect(() => {
+    if (typeof window === "undefined" || !("EventSource" in window)) return;
+    const es = new EventSource(`${API_BASE_URL}/api/orders/${params.id}/events`, { withCredentials: true });
+    es.onopen = () => setLive(true);
+    es.addEventListener("order_status", (event) => {
+      const payload = JSON.parse((event as MessageEvent).data) as TrackResponse;
+      setData(payload);
+    });
+    es.addEventListener("order_stream_end", () => {
+      setLive(false);
+      es.close();
+      void load();
+    });
+    es.onerror = () => {
+      setLive(false);
+      es.close(); // browsers retry automatically otherwise; we reconnect via reload instead
+      void load();
+    };
+    return () => es.close();
+  }, [params.id, load]);
+
   async function cancel() {
     setBusy(true);
     setError(null);
@@ -73,6 +96,7 @@ export default function TrackOrderPage() {
       <h1>Order tracking</h1>
       <p className="muted">
         Simulated order — status advances on a demo timeline (no real delivery or driver location).
+        {live ? " Live updates are on." : ""}
       </p>
       {error ? <p className="error" role="alert">{error}</p> : null}
       {notice ? <p role="status">{notice}</p> : null}
