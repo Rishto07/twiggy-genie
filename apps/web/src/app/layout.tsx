@@ -26,7 +26,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         </header>
         <main>{children}</main>
         <footer>
-          <p>Phase 01 foundation — accounts, profiles and addresses. Conversational ordering arrives in later phases.</p>
+          <p>
+            Twiggy Genie — AI commerce demo for India AI Open 2026. Delivery is simulated; no real
+            food is sold. Safety rules are enforced deterministically in the backend.
+          </p>
         </footer>
       </body>
     </html>

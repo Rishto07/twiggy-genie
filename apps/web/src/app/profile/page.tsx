@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { apiFetch } from "@/lib/api";
 
@@ -192,9 +193,13 @@ export default function ProfilePage() {
         </form>
       </section>
 
-      <section className="card" aria-labelledby="future-heading">
-        <h2 id="future-heading">Conversational ordering</h2>
-        <p className="muted"><span className="badge">Unavailable in Phase 01</span> Chat ordering, MCP tools and checkout arrive in later phases on this same account.</p>
+      <section className="card" aria-labelledby="genie-heading">
+        <h2 id="genie-heading">Conversational ordering</h2>
+        <p className="muted">
+          Your diet, allergens, city and budget here are applied automatically when you order
+          through <Link href="/genie">Genie</Link> or any MCP client — the same account, the same
+          safety rules.
+        </p>
       </section>
 
       <p>
