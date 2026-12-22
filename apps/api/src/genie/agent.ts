@@ -132,12 +132,58 @@ function summarizeToolResult(name: string, result: Record<string, unknown>): str
 
 const MAX_TOOL_MESSAGE_CHARS = 6000;
 
+type JsonPath = (string | number)[];
+
+function findLargestArray(node: unknown, path: JsonPath): { path: JsonPath; size: number } | null {
+  if (Array.isArray(node)) {
+    let best: { path: JsonPath; size: number } = { path, size: JSON.stringify(node)?.length ?? 0 };
+    node.forEach((item, i) => {
+      const sub = findLargestArray(item, [...path, i]);
+      if (sub && sub.size > best.size) best = sub;
+    });
+    return best;
+  }
+  if (node && typeof node === "object") {
+    let best: { path: JsonPath; size: number } | null = null;
+    for (const [k, v] of Object.entries(node)) {
+      const sub = findLargestArray(v, [...path, k]);
+      if (sub && (!best || sub.size > best.size)) best = sub;
+    }
+    return best;
+  }
+  return null;
+}
+
+/**
+ * Keep a tool result structured (parseable JSON) under a character budget by
+ * deterministically halving its largest arrays, instead of slicing the
+ * serialized string mid-object (which produced invalid JSON for the model).
+ */
+function shrinkToFit(root: Record<string, unknown>, budget: number): Record<string, unknown> {
+  const out: Record<string, unknown> = JSON.parse(JSON.stringify(root));
+  for (let i = 0; i < 30; i++) {
+    if (JSON.stringify(out).length <= budget) return out;
+    const target = findLargestArray(out, []);
+    if (!target || target.path.length === 0) break;
+    let node: unknown = out;
+    for (const key of target.path.slice(0, -1)) node = (node as Record<string | number, unknown>)[key];
+    const lastKey = target.path[target.path.length - 1]!;
+    const arr = (node as Record<string | number, unknown>)[lastKey];
+    if (!Array.isArray(arr) || arr.length <= 1) break;
+    (node as Record<string | number, unknown>)[lastKey] = arr.slice(0, Math.max(1, Math.floor(arr.length / 2)));
+  }
+  return out;
+}
+
 /**
  * Compact an MCP tool result to the facts the model needs. Raw search results
  * (≈9k tokens for one city) exceed small per-minute token quotas and waste
  * context; the authoritative full data stays in the database and the tool trace.
  */
 function compactForModel(name: string, result: Record<string, unknown>): Record<string, unknown> {
+  // Never rewrite a failure into a success-shaped object: the model must see
+  // {error:{code,message}} exactly as the backend produced it.
+  if (result && typeof result === "object" && "error" in result) return result;
   const compactDish = (d: Record<string, unknown>) => ({
     id: d.id, name: d.name, price: d.price, vegType: d.vegType, jainFriendly: d.jainFriendly,
     spiceLevel: d.spiceLevel, allergens: d.allergens, suitable: d.suitable, ...(d.suitable === false ? { rejectionReasons: d.rejectionReasons } : {}),
@@ -196,8 +242,9 @@ function compactForModel(name: string, result: Record<string, unknown>): Record<
   } else {
     out = result;
   }
-  const serialized = JSON.stringify(out);
-  if (serialized.length <= MAX_TOOL_MESSAGE_CHARS) return out;
+  const shrunk = shrinkToFit(out, MAX_TOOL_MESSAGE_CHARS);
+  const serialized = JSON.stringify(shrunk);
+  if (serialized.length <= MAX_TOOL_MESSAGE_CHARS) return shrunk;
   return { truncated: true, note: "Result was truncated for context limits; use the tool trace or ask for a narrower query.", excerpt: serialized.slice(0, MAX_TOOL_MESSAGE_CHARS - 200) };
 }
 

@@ -69,8 +69,12 @@ const restaurantSchema = z
 
 const cartViewSchema = z
   .object({
+    // .passthrough() is load-bearing: the real cart carries budgetCeilingPaise,
+    // and MCP clients (SDK, Inspector, Cursor…) validate structuredContent
+    // against this schema AFTER the server has already mutated state.
     cart: z
       .object({ id: z.string(), restaurantId: z.string().nullable(), version: z.number(), status: z.string() })
+      .passthrough()
       .nullable(),
     restaurant: restaurantSchema.nullable(),
     eta: etaSchema.nullable(),
