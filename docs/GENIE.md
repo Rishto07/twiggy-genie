@@ -141,13 +141,17 @@ can raise a ceiling, and the model cannot widen any of these.
 - **Preference memory:** own-history only, inspectable/disableable, "order my usual" rebuilds via MCP with revalidation (no auto-order).
 - **Voice:** Web Speech API input (editable transcript, never auto-sent) with TTS mute/stop; real-mic usage unverified.
 
-## Live evaluation (Groq `openai/gpt-oss-20b`, 2026-12-21)
+## Live evaluation — historical run, superseded headline
 
-Official 40 intents through the real agent: **39 PASS, 0 FAIL, 1 BLOCKED** (free-tier rate limit),
-100 % success on executed cases, 0 allergen/diet/budget violations, 0 unauthorized orders, 49 tool calls
-(avg 1.26), P50 26.7 s / P95 108.6 s, 141,274 tokens. Per-case evidence: `evals/baseline-results.json`;
-analysis: `evals/failure-analysis.md`. Tool results are compacted for the model context and output is
-capped (`LLM_MAX_OUTPUT_TOKENS`, default 1024) to stay within small per-minute token quotas.
+The 2026-12-21 run (Groq `openai/gpt-oss-20b`) originally reported "39 PASS / 100% on executed cases".
+**That headline is invalid**: the Phase 06 methodology audit found 0 orders were placed and negative-only
+expectations passed vacuously. Corrected v2 re-score of the same recorded evidence: **10 PASS · 19 FAIL ·
+11 NEEDS_RERUN** (`evals/baseline-v2-rescored.json`). Raw artefacts and non-success telemetry (49 tool
+calls, P50 26.7 s / P95 108.6 s, 141,274 tokens, 0 unauthorized orders) are preserved in
+`evals/baseline-results.json` with analysis in `evals/failure-analysis.md`. A fresh v2 live run is
+required for any headline and is BLOCKED without a provider key. Tool results are compacted for the model
+context and output is capped (`LLM_MAX_OUTPUT_TOKENS`, default 1024) to stay within small per-minute
+token quotas.
 
 ## Evaluation status (honest)
 

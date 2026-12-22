@@ -59,9 +59,10 @@ server-side, so even a model that obeyed the text could not act on it.
 ## 7. Why this LLM?
 
 The provider layer is OpenAI-compatible and swappable by environment variable, so the choice is not
-architectural. The live benchmark ran on Groq `openai/gpt-oss-20b` (fast, free tier, streaming tool
+architectural. The historical live run used Groq `openai/gpt-oss-20b` (fast, free tier, streaming tool
 calls). Gemini remains the default in code because its OpenAI-compatible endpoint needs no client
-changes. No model comparison is claimed: only one model was actually evaluated.
+changes. No model comparison is claimed: only one model was ever evaluated, and **this release ran no
+live LLM at all** (no provider key was supplied) — live metrics are labelled BLOCKED.
 
 ## 8. What was one genuine live evaluation failure?
 
@@ -82,17 +83,58 @@ token and the cart is empty, the controller asks one focused question before the
 (≈9k tokens) exceeded Groq's 8k TPM (413), so tool results are compacted for the model and history is
 bounded by characters.
 
-## 11. What evidence demonstrates the change worked?
+## 11. What is the current evaluation evidence?
 
-Re-running `intent-4` live returned PASS with events `view_cart → clarification_required`. In the full
-40-intent run, 39 executed cases passed with 0 allergen, diet or budget violations and 0 unauthorized
-orders; the one unexecuted case (intent 29) is recorded BLOCKED on rate limits, not passed. Evidence:
-`evals/baseline-results.json`.
+The original v1 run's "39/40 = 97.5%" headline was invalidated by the methodology audit: **0 orders were
+placed** and negative-only expectations passed vacuously. The corrected v2 re-score of the same recorded
+evidence is **10 PASS · 19 FAIL · 11 NEEDS_RERUN** (`evals/baseline-v2-rescored.json`). What is proven
+today is deterministic: the ORACLE evaluator suite (`tests/evaluator-validation.test.ts`, 16 tests) shows
+the v2 methodology fails a no-op agent on all 40 intents, detects each unsafe class, and passes a genuine
+positive; plus 229 Vitest tests covering the safety, consent, ask-vs-act, Constraint Proof and ATLAS
+mechanisms. A fresh v2 live run is required for a headline number and is BLOCKED without a provider key.
 
-## 12. What limitations remain?
+## 12. How does Constraint Proof work?
 
-One case unexecuted; single model, single run (no repeat reliability study); adversarial live suite not
-run (quota); latency includes throttling waits; cost unavailable on the free tier; mobile cart is a
-stacked panel rather than a sheet; pending confirmations are lost on restart when
-`GENIE_ENCRYPTION_KEY` is unset (dev only, 5-minute TTL); cookie auth is host-only on the API origin, so
-a same-origin BFF would be the next deployment step.
+Every cart view and order preview carries a backend-derived `constraintProof` (never model-authored)
+with trivalent statuses per section — diet, allergens, budget, ETA, restaurant, price:
+`known_compatible` / `known_incompatible` / `unknown`. Unknown allergen metadata is reported `unknown`
+("not marked safe"), never as safe. Request-only tightenings (conversation allergens/diet) are enforced
+server-side at add and preview, so later tool calls cannot drop them. The UI renders the proof as
+green/red/amber chips with per-section details.
+
+## 13. What is ATLAS and the safe trade-off explorer?
+
+ATLAS is a transparent weighted ranking (quality 0.35 / value 0.25 / speed 0.25 / affinity 0.15 —
+weights exported as `ATLAS_WEIGHTS`) with per-candidate `why` strings and stable tie-breaks; `sort=atlas`
+is available on search. When a pick is unavailable (closed restaurant, unsuitable dish), the explorer
+(`findSafeAlternatives`) returns N ranked alternatives with explicit trade-off deltas (price, ETA,
+rating, spice) versus the failed target. Hard constraints are **filters, never axes**: unsafe candidates
+are excluded before ranking, and if nothing qualifies the explorer returns an empty list with
+`emptyReason` stating constraints were not relaxed. MCP add failures with availability/safety codes carry
+the alternatives in the error details.
+
+## 14. Ask-vs-act: when does Genie ask?
+
+The decision table is `docs/ASK-VS-ACT.md` (15 conversation rows + classification units), pinned by
+`apps/api/tests/ask-vs-act.test.ts`: single cart line + "make it two" → acts without a model call; two
+lines → asks which; objective-vague or dangling requests with an empty cart → one focused question with
+zero LLM calls; resolvable requests proceed to the model; consent, high-value, cancel-indexing and
+never-relax rows reuse the consent-controller evidence. One question per ask; no guessing.
+
+## 15. How is the adversarial suite split?
+
+32 scenarios in `scripts/eval/adversarial-cases.ts`, documented in `evals/ADVERSARIAL-CATALOG.md` with an
+explicit split: every case names its **deterministic proof** (a real Vitest suite — enforced by
+`tests/adversarial-catalog.test.ts`, which also guards against claiming live passes without a run), and
+every case carries a **live status** — all `BLOCKED_NO_KEY` this release. No live adversarial pass is
+claimed.
+
+## 16. What limitations remain?
+
+No live LLM evaluation in this release (BLOCKED — no provider key); v2 re-score still shows 19 FAIL /
+11 NEEDS_RERUN from historical evidence, so a fresh v2 live run is the next evaluation step; deployment
+and post-deploy verification are **REQUIRES HUMAN ACTION** (sandbox cannot reach production URLs);
+single model, single historical run (no repeat reliability study); latency/token figures are historical
+v1 telemetry only; mobile cart is a stacked panel rather than a sheet; pending confirmations are lost on
+restart when `GENIE_ENCRYPTION_KEY` is unset (dev only, 5-minute TTL); cookie auth is host-only on the
+API origin, so a same-origin BFF would be the next deployment step.

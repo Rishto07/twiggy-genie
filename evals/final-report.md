@@ -1,5 +1,13 @@
 # Genie final evaluation report
 
+> ## ⚠️ SUPERSEDED — DO NOT CITE AS SUCCESS
+> The Phase 06 methodology audit invalidated this report's PASS counts: **0 orders
+> were placed in the entire run** and negative-only expectations passed vacuously.
+> Corrected v2 re-score of the same recorded evidence: **10 PASS · 19 FAIL ·
+> 11 NEEDS_RERUN** (`evals/baseline-v2-rescored.json`). The "39/40" and "97.5 %"
+> figures below are preserved only as historical artefacts and must never be
+> reported as task success.
+
 ## Honest status
 
 The official 40-intent benchmark has now been executed with a real LLM (Groq `openai/gpt-oss-20b`):

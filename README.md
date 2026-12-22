@@ -170,33 +170,40 @@ Claude Desktop/Cursor were not tested in this environment.
 `POST /api/conversations/:id/messages` (SSE stream) · `POST /api/conversations/:id/confirm` (SSE; deterministic placement).
 Set `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY` (or provider key) and `GENIE_ENCRYPTION_KEY` to enable live chat — without a key Genie truthfully reports `LLM_NOT_CONFIGURED`.
 
-## Measured evaluation summary (live, 2026-12-21)
+## Measured evaluation summary
 
-Real provider run: Groq `openai/gpt-oss-20b` via the OpenAI-compatible path.
+### Corrected (v2 methodology) — the numbers that count
+
+**10 PASS · 19 FAIL · 11 NEEDS_RERUN · 0 orders placed** — re-scored from the
+recorded Phase 05 evidence under the corrected methodology (positive evidence
+required per case class), `evals/baseline-v2-rescored.json`. A fresh v2 live
+run is required for a trustworthy headline and is **BLOCKED** until a provider
+key is supplied; no live success is claimed for this release.
+
+### Deterministic suites (this release — measured)
 
 ```
-Official cases executed: 39/40   (intent 29 BLOCKED: free-tier rate limit, not counted as pass)
-Official task success:   39/39 executed = 100% · 39/40 total = 97.5%
-Allergen violations:     0
-Diet violations:         0
-Budget violations:       0
-Unauthorized orders:     0
-Adversarial cases passed: not run live (provider quota exhausted after the official suite)
-Average tool calls:      1.26 per executed case (max 3)
-P50 latency:             26.7 s     P95: 108.6 s     Max: 158.7 s (includes rate-limit waits)
-Tokens:                  141,274 total · 3,622 average per executed case
-Cost:                    unavailable (free tier; no provider pricing configured)
-Deterministic suites:    156 Vitest passed · 5 Playwright passed
+pnpm test:        229/229 tests · 15 files (includes ORACLE evaluator suite,
+                  ask-vs-act table, Constraint Proof, ATLAS explorer,
+                  adversarial catalog integrity)
+pnpm lint:        0 errors
+pnpm typecheck:   0 errors
+apps/api build:   OK     apps/web typecheck + build: OK
+MCP evidence:     all 8 tools verified listTools-first against a prod build
+                  with validation active (docs/MCP-EVIDENCE.md)
 ```
 
-### Methodology audit (Phase 06) — read alongside the numbers above
+### Historical v1 run (2026-12-21) — superseded, do not cite as success
 
-The Phase 05 scoring passed cases whose expectations were all negative (e.g. "no peanut in
-ordered dishes") even when the agent did nothing: **0 orders were placed in the whole run** and many
-cases had 0 tool calls. Under the corrected v2 methodology (positive evidence required per case class:
-clarification/refusal/confirmation/high-value/constraint), the *same recorded evidence* re-scores as
-**10 PASS · 19 FAIL · 11 NEEDS_RERUN** (`evals/baseline-v2-rescored.json`). The v1 numbers are preserved
-above but should not be read as task success. A fresh v2 live run is required for a trustworthy headline.
+The original live run (Groq `openai/gpt-oss-20b`) reported "39/40" under a
+scoring methodology the Phase 06 audit proved **vacuous**: negative-only
+expectations passed when the agent did nothing (**0 orders placed**, many cases
+with 0 tool calls). That headline is invalid and must never be repeated as
+task success. Raw v1 artefacts are preserved for transparency
+(`evals/baseline-results.json`) with the correction recorded in
+`evals/baseline-v2-rescored.json`. Incidental v1 telemetry (not success
+claims): P50 latency 26.7 s · P95 108.6 s · 141,274 tokens · cost unavailable
+(free tier) · adversarial cases not run live (quota).
 
 Harness: `pnpm eval:genie [--limit N --case 1,2 --concurrency N --resume --output file]` and
 `pnpm eval:genie:adversarial`. Reports: `evals/baseline-report.md`, `evals/final-report.md`,

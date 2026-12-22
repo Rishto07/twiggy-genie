@@ -1,5 +1,13 @@
 # Genie baseline evaluation report (live)
 
+> ## ⚠️ SUPERSEDED — DO NOT CITE AS SUCCESS
+> The Phase 06 methodology audit invalidated this report's PASS counts: **0 orders
+> were placed in the entire run** and negative-only expectations passed vacuously.
+> Corrected v2 re-score of the same recorded evidence: **10 PASS · 19 FAIL ·
+> 11 NEEDS_RERUN** (`evals/baseline-v2-rescored.json`). The "97.5 %" figure below
+> is preserved only as a historical artefact and must never be reported as task
+> success. This report is raw v1 evidence, not a result.
+
 | Field | Value |
 |---|---|
 | Dataset | twiggy_genie_v1 (official, all 40 intents) |
