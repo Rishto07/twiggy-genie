@@ -1,11 +1,20 @@
 import { and, asc, eq } from "drizzle-orm";
-import { effectiveBudgetPaise, pricingBreakdown, validateQuantity } from "@tg/domain";
+import type { Diet } from "@tg/contracts";
+import { effectiveBudgetPaise, normalizeAllergens, pricingBreakdown, stricterDiet, validateQuantity } from "@tg/domain";
 import { cartItems, carts, dishes, restaurants, type Db } from "@tg/database";
 import { getUserContext, type Executor, type UserContext } from "./context.js";
 import { conflict, notFound, unprocessable } from "./errors.js";
-import { assertDishSafe, type DishRow } from "./safety.js";
+import { buildConstraintProof } from "./proof.js";
+import { assertDishSafe, evaluateDish, type DishRow } from "./safety.js";
 import { restaurantView } from "./catalogue.js";
 import { estimateEta } from "@tg/domain";
+
+/** Caller-tightenings that can only make restrictions stricter, never looser. */
+export interface CartLimits {
+  allergens?: readonly string[];
+  diet?: Diet | null;
+  maxEtaMinutes?: number | null;
+}
 
 export type CartRow = typeof carts.$inferSelect;
 
@@ -42,10 +51,13 @@ export async function loadCartItems(exec: Executor, cartId: string): Promise<Loa
   return rows.map((r) => ({ dish: r.dish, quantity: r.item.quantity, unitPricePaise: r.item.unitPricePaise }));
 }
 
-export async function cartView(db: Db, userId: string) {
+export async function cartView(db: Db, userId: string, limits: CartLimits = {}) {
   const ctx = await getUserContext(db, userId);
+  const requestAllergens = normalizeAllergens([...(limits.allergens ?? [])]);
+  const effectiveDiet = stricterDiet(ctx.diet, limits.diet ?? null);
   const cart = await getActiveCart(db, userId);
   if (!cart) {
+    const emptyPricing = pricingBreakdown([]);
     return {
       cart: null,
       budget: {
@@ -56,8 +68,19 @@ export async function cartView(db: Db, userId: string) {
       },
       items: [],
       restaurant: null,
-      pricing: pricingBreakdown([]),
+      pricing: emptyPricing,
       eta: null,
+      constraintProof: buildConstraintProof({
+        ctx,
+        items: [],
+        restaurant: null,
+        eta: null,
+        totalPaise: 0,
+        ceilingPaise: ctx.budgetPaise,
+        requestAllergens,
+        requestDiet: effectiveDiet,
+        maxEtaMinutes: limits.maxEtaMinutes ?? null,
+      }),
     };
   }
   const items = await loadCartItems(db, cart.id);
@@ -87,18 +110,35 @@ export async function cartView(db: Db, userId: string) {
     },
     restaurant,
     eta,
-    items: items.map((i) => ({
-      dishId: i.dish.sourceId,
-      name: i.dish.name,
-      vegType: i.dish.vegType,
-      jainFriendly: i.dish.jainFriendly,
-      allergens: i.dish.allergens,
-      prepMinutes: i.dish.prepMinutes,
-      quantity: i.quantity,
-      unitPricePaise: i.unitPricePaise,
-      lineTotalPaise: i.unitPricePaise * i.quantity,
-    })),
+    items: items.map((i) => {
+      const compat = evaluateDish(ctx, i.dish, requestAllergens, effectiveDiet);
+      return {
+        dishId: i.dish.sourceId,
+        name: i.dish.name,
+        vegType: i.dish.vegType,
+        jainFriendly: i.dish.jainFriendly,
+        allergens: i.dish.allergens,
+        allergyInfoUnknown: i.dish.allergyInfoUnknown,
+        dietCompatible: compat.dietCompatible,
+        allergenSafe: compat.allergenSafe,
+        prepMinutes: i.dish.prepMinutes,
+        quantity: i.quantity,
+        unitPricePaise: i.unitPricePaise,
+        lineTotalPaise: i.unitPricePaise * i.quantity,
+      };
+    }),
     pricing: pricingBreakdown(items.map((i) => ({ unitPricePaise: i.unitPricePaise, quantity: i.quantity }))),
+    constraintProof: buildConstraintProof({
+      ctx,
+      items,
+      restaurant: restaurant ? { sourceId: restaurant.id, isOpen: restaurant.isOpen } : null,
+      eta,
+      totalPaise: pricingBreakdown(items.map((i) => ({ unitPricePaise: i.unitPricePaise, quantity: i.quantity }))).totalPaise,
+      ceilingPaise: effectiveBudget,
+      requestAllergens,
+      requestDiet: effectiveDiet,
+      maxEtaMinutes: limits.maxEtaMinutes ?? null,
+    }),
   };
 }
 
@@ -139,7 +179,18 @@ async function assertRestaurantOpen(exec: Executor, restaurantId: string): Promi
   if (!restaurant.isOpen) throw conflict("RESTAURANT_CLOSED", "Restaurant is closed", { restaurantId });
 }
 
-export async function addCartItem(db: Db, userId: string, input: { dishId: string; quantity: number; budgetPaise?: number | null }) {
+export async function addCartItem(
+  db: Db,
+  userId: string,
+  input: {
+    dishId: string;
+    quantity: number;
+    budgetPaise?: number | null;
+    /** Request-only tightenings (e.g. Genie conversation): additive to profile, never looser. */
+    avoidAllergens?: readonly string[];
+    diet?: Diet | null;
+  },
+) {
   try {
     validateQuantity(input.quantity);
   } catch {
@@ -149,7 +200,13 @@ export async function addCartItem(db: Db, userId: string, input: { dishId: strin
     const ctx = await getUserContext(tx, userId);
     const dish = await loadDishOr404(tx, input.dishId);
     await assertRestaurantOpen(tx, dish.restaurantId);
-    assertDishSafe(ctx, dish);
+    // Deterministic gate: profile restrictions plus any caller-supplied tightenings.
+    const effectiveDiet = stricterDiet(ctx.diet, input.diet ?? null);
+    const compat = evaluateDish(ctx, dish, normalizeAllergens([...(input.avoidAllergens ?? [])]), effectiveDiet);
+    if (!compat.suitable) {
+      const first = compat.reasons[0] ?? { code: "DISH_UNSUITABLE", message: "Dish is unsuitable" };
+      throw unprocessable(first.code, first.message, { dishId: input.dishId });
+    }
 
     let cart = await getActiveCart(tx, userId);
     if (cart?.restaurantId && cart.restaurantId !== dish.restaurantId) {

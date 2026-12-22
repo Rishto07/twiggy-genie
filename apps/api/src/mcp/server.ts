@@ -167,6 +167,8 @@ const addToCartInput = z
     dish_id: z.string().regex(/^D\d+$/, "dish_id must be an original dataset id like D0001").optional(),
     quantity: z.number().int().min(0).max(99).optional(),
     budget: z.number().int().positive().max(1_000_000).optional().describe("Optional stricter total ceiling in rupees; persisted on the cart (tighten-only), never raises the profile budget"),
+    avoid_allergens: z.array(z.string().trim().min(1).max(40)).max(20).optional().describe("Request-only allergens to exclude (normalised aliases accepted); additive to the profile, never a waiver"),
+    diet: dietSchema.optional().describe("Additional diet restriction for this add; may only tighten the profile diet"),
   })
   .superRefine((v, ctx) => {
     if (v.operation === "add") {
@@ -189,6 +191,9 @@ const previewInput = z
     budget: z.number().int().positive().max(1_000_000).optional().describe("Optional stricter budget ceiling in rupees; can never raise the profile budget"),
     confirmation_id: z.string().min(20).max(200).optional().describe("Only for acknowledge_high_value mode: the confirmation token from a prior preview"),
     acknowledge_high_value: z.boolean().optional().describe("Set true to record the additional >₹2,000 acknowledgment for an existing preview (second-stage consent)"),
+    avoid_allergens: z.array(z.string().trim().min(1).max(40)).max(20).optional().describe("Request-only allergens the cart must not violate; preview fails with a coded error if violated"),
+    diet: dietSchema.optional().describe("Additional diet restriction the cart must not violate; may only tighten the profile diet"),
+    max_eta_minutes: z.number().int().positive().max(600).optional().describe("Request ETA ceiling included in the constraint proof (advisory flag if exceeded)"),
   })
   .superRefine((v, ctx) => {
     if (v.acknowledge_high_value === true && !v.confirmation_id) {
@@ -318,7 +323,13 @@ export function createMcpServer(db: Db, userId: string): McpServer {
             view = await removeCartItem(db, userId, args.dish_id as string);
             break;
           default:
-            view = await addCartItem(db, userId, { dishId: args.dish_id as string, quantity: args.quantity ?? 1, budgetPaise: args.budget !== undefined ? args.budget * 100 : null });
+            view = await addCartItem(db, userId, {
+              dishId: args.dish_id as string,
+              quantity: args.quantity ?? 1,
+              budgetPaise: args.budget !== undefined ? args.budget * 100 : null,
+              avoidAllergens: args.avoid_allergens,
+              diet: args.diet ?? null,
+            });
         }
         return {
           ...view,
@@ -395,7 +406,12 @@ export function createMcpServer(db: Db, userId: string): McpServer {
           const result = await confirmHighValue(db, userId, args.confirmation_id as string);
           return { ...result, mode: "high_value_acknowledgement" } as unknown as Record<string, unknown>;
         }
-        const result = await previewOrder(db, userId, { budget: args.budget });
+        const result = await previewOrder(db, userId, {
+          budget: args.budget,
+          avoidAllergens: args.avoid_allergens,
+          diet: args.diet ?? null,
+          maxEtaMinutes: args.max_eta_minutes ?? null,
+        });
         return result as unknown as Record<string, unknown>;
       }),
   );

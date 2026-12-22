@@ -216,6 +216,7 @@ function compactForModel(name: string, result: Record<string, unknown>): Record<
       items: ((result.items as Record<string, unknown>[] | undefined) ?? []).map((i) => ({ dishId: i.dishId, name: i.name, quantity: i.quantity, unitPricePaise: i.unitPricePaise, lineTotalPaise: i.lineTotalPaise })),
       pricing: result.pricing,
       budget: result.budget,
+      ...(result.constraintProof ? { constraintProof: result.constraintProof } : {}),
     };
   } else if (name === "preview_order") {
     const restaurant = result.restaurant as Record<string, unknown> | undefined;
@@ -229,6 +230,7 @@ function compactForModel(name: string, result: Record<string, unknown>): Record<
       pricing: result.pricing,
       requiresHighValueConfirmation: result.requiresHighValueConfirmation,
       confirmationPrepared: true,
+      ...(result.constraintProof ? { constraintProof: result.constraintProof } : {}),
       ...(result.etaViolation ? { etaViolation: result.etaViolation } : {}),
     };
   } else if (name === "track_order" || name === "cancel_order") {
@@ -799,6 +801,19 @@ export async function runAgentTurn(
         const proposed = typeof args.budget === "number" ? args.budget : Number.POSITIVE_INFINITY;
         args.budget = Math.min(proposed, requestBudgetRupees);
       }
+      // Checkout re-validates the conversation's hard constraints (the placement
+      // step requires this preview, so they cannot be bypassed later).
+      if (requestConstraints.allergens.length > 0) {
+        const existing = Array.isArray(args.avoid_allergens) ? (args.avoid_allergens as string[]) : [];
+        args.avoid_allergens = [...new Set([...existing, ...requestConstraints.allergens])];
+      }
+      if (requestConstraints.diet !== null) {
+        args.diet = stricterRequestDiet((args.diet as "veg" | "jain" | "eggetarian" | "nonveg" | null | undefined) ?? null, requestConstraints.diet);
+      }
+      if (requestConstraints.maxEtaMinutes !== null) {
+        const proposedEta = typeof args.max_eta_minutes === "number" ? args.max_eta_minutes : Number.POSITIVE_INFINITY;
+        args.max_eta_minutes = Math.min(proposedEta, requestConstraints.maxEtaMinutes);
+      }
       const result = await callMcp<Record<string, unknown>>("preview_order", args, undefined);
       const etaCheck = await revalidateEta("preview_order", result);
       if (etaCheck.etaViolation) {
@@ -873,6 +888,17 @@ export async function runAgentTurn(
             if (requestBudgetRupees !== null && args.operation !== "clear" && args.operation !== "remove") {
               const proposed = typeof args.budget === "number" ? args.budget : Number.POSITIVE_INFINITY;
               args.budget = Math.min(proposed, requestBudgetRupees);
+            }
+            // Persisted request-only tightenings follow every cart mutation, so a
+            // later tool call can never drop a conversation-level allergen/diet rule.
+            if (args.operation === "add" || args.operation === "set_quantity") {
+              if (requestConstraints.allergens.length > 0) {
+                const existing = Array.isArray(args.avoid_allergens) ? (args.avoid_allergens as string[]) : [];
+                args.avoid_allergens = [...new Set([...existing, ...requestConstraints.allergens])];
+              }
+              if (requestConstraints.diet !== null) {
+                args.diet = stricterRequestDiet((args.diet as "veg" | "jain" | "eggetarian" | "nonveg" | null | undefined) ?? null, requestConstraints.diet);
+              }
             }
             const result = await callMcp<Record<string, unknown>>(name, args, undefined);
             await afterCartMutation(result);

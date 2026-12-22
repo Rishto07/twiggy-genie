@@ -69,3 +69,12 @@ ul.clean { list-style: none; padding: 0; display: grid; gap: .6rem; }
   main { padding: 1.5rem 1rem 3rem; }
   h1 { font-size: clamp(1.6rem, 8vw, 2.2rem); }
 }
+
+/* Constraint Proof chips (backend-derived statuses) */
+.proof { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin: .6rem 0 .2rem; font-family: system-ui, sans-serif; }
+.proof-title { font-size: .78rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); margin-right: .2rem; }
+.proof-chip { font-size: .8rem; font-weight: 600; border-radius: 999px; padding: .18rem .6rem; border: 1px solid transparent; white-space: nowrap; cursor: help; }
+.proof-chip.ok { background: #e7f7ec; color: #14713c; border-color: #b7e3c6; }
+.proof-chip.bad { background: #fdecec; color: #a41d1d; border-color: #f3c2c2; }
+.proof-chip.unknown { background: #fdf3dd; color: #8a5a06; border-color: #f0dcae; }
+.proof-source { font-size: .72rem; color: var(--muted); margin-left: auto; }

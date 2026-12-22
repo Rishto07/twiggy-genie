@@ -1,13 +1,15 @@
 import { createHash, randomBytes } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import {
-  effectiveBudgetPaise, estimateEta, pricingBreakdown, requiresHighValueConfirmation, type LatLng,
+  effectiveBudgetPaise, estimateEta, normalizeAllergens, pricingBreakdown, requiresHighValueConfirmation, stricterDiet, type LatLng,
 } from "@tg/domain";
+import type { Diet } from "@tg/contracts";
 import { cartItems, carts, dishes, orderConfirmations, orderItems, orderStatusEvents, orders, restaurants, type Db } from "@tg/database";
 import { deliveryHash, getUserContext, profileHash, type UserContext } from "./context.js";
 import { conflict, unprocessable } from "./errors.js";
 import { getActiveCart, loadCartItems } from "./cart.js";
-import { assertDishSafe } from "./safety.js";
+import { buildConstraintProof } from "./proof.js";
+import { assertDishSafe, evaluateDish } from "./safety.js";
 import { restaurantView } from "./catalogue.js";
 
 export function confirmationTtlMs(): number {
@@ -41,8 +43,29 @@ async function loadCheckoutState(db: Db, userId: string) {
   return { ctx, cart, items, restaurant, pricing, eta };
 }
 
-export async function previewOrder(db: Db, userId: string, input: { budget?: number }) {
+export async function previewOrder(
+  db: Db,
+  userId: string,
+  input: {
+    budget?: number;
+    /** Request-only tightenings: validated here so placement (which requires a
+     *  valid preview) can never bypass them for the calling agent. */
+    avoidAllergens?: readonly string[];
+    diet?: Diet | null;
+    maxEtaMinutes?: number | null;
+  },
+) {
   const { ctx, cart, items, restaurant, pricing, eta } = await loadCheckoutState(db, userId);
+  const requestAllergens = normalizeAllergens([...(input.avoidAllergens ?? [])]);
+  const effectiveDiet = stricterDiet(ctx.diet, input.diet ?? null);
+  // Hard request-level checks at checkout: unknown or conflicting items block the preview.
+  for (const item of items) {
+    const compat = evaluateDish(ctx, item.dish, requestAllergens, effectiveDiet);
+    if (!compat.suitable) {
+      const first = compat.reasons[0] ?? { code: "DISH_UNSUITABLE", message: "Dish is unsuitable" };
+      throw unprocessable(first.code, first.message, { dishId: item.dish.sourceId });
+    }
+  }
   const requestBudgetPaise = input.budget !== undefined ? input.budget * 100 : null;
   const budgetPaise = effectiveBudgetPaise(
     effectiveBudgetPaise(ctx.budgetPaise, cart.budgetCeilingPaise),
@@ -51,6 +74,17 @@ export async function previewOrder(db: Db, userId: string, input: { budget?: num
   if (budgetPaise !== null && pricing.totalPaise > budgetPaise) {
     throw conflict("BUDGET_EXCEEDED", "Order total exceeds budget", { totalPaise: pricing.totalPaise, budgetPaise });
   }
+  const constraintProof = buildConstraintProof({
+    ctx,
+    items,
+    restaurant: { sourceId: restaurant.sourceId, isOpen: restaurant.isOpen },
+    eta,
+    totalPaise: pricing.totalPaise,
+    ceilingPaise: budgetPaise,
+    requestAllergens,
+    requestDiet: effectiveDiet,
+    maxEtaMinutes: input.maxEtaMinutes ?? null,
+  });
   const token = randomBytes(32).toString("base64url");
   const expiresAt = new Date(Date.now() + confirmationTtlMs());
   const needsHighValue = requiresHighValueConfirmation(pricing.totalPaise);
@@ -98,6 +132,7 @@ export async function previewOrder(db: Db, userId: string, input: { budget?: num
     requiresHighValueConfirmation: needsHighValue,
     highValueConfirmed: false,
     highValueThresholdPaise: 200000,
+    constraintProof,
   };
 }
 
