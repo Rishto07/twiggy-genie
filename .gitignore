@@ -16,3 +16,4 @@ data/*.json
 .DS_Store
 *.tsbuildinfo
 .eslintcache
+.localpg/
