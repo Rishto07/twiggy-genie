@@ -1,10 +1,11 @@
 import { and, asc, desc, eq, sql } from "drizzle-orm";
-import { conversations, conversationMessages, orders, restaurants, type Db } from "@tg/database";
+import { conversations, conversationMessages, orderItems, orders, profiles, restaurants, type Db } from "@tg/database";
 import { McpToolError, TwiggyMcpClient } from "../mcp/client.js";
 import { createProviderFromEnv, LlmConfigError, LlmProviderError, type LlmMessage, type LlmProvider, type LlmUsage } from "./provider.js";
 import {
   applyBudgetMention, classifyPendingReply, emptyRequestConstraints, emptyState, extractBudgetMention,
-  hasDanglingReference, isVagueFoodRequest, mergeRequestConstraints, stricterRequestDiet, SYSTEM_PROMPT,
+  hasDanglingReference, isVagueFoodRequest, mergeRequestConstraints, normalizeHinglish, stricterRequestDiet,
+  SYSTEM_PROMPT,
   type CheckoutState, type GenieState, type ToolJournalEntry,
 } from "./policy.js";
 import { decryptSecret, encryptSecret } from "./crypto.js";
@@ -442,6 +443,33 @@ export async function runAgentTurn(
       // otherwise: unrelated question while pending — fall through to LLM, pending kept unless cart changes
     }
 
+    // ---- Deterministic quantity shorthand: "make it two" / "do kar do" with one cart line ----
+    const bareQuantity = /^make it (one|two|three|four|five)$/.exec(normalizeHinglish(userText));
+    if (bareQuantity?.[1]) {
+      const qtyMap: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5 };
+      const targetQty = qtyMap[bareQuantity[1]] ?? 1;
+      const cartNow = await callMcp<{ items: { dishId: string; name: string }[] }>("view_cart", {});
+      if (cartNow.items.length === 1) {
+        const line = cartNow.items[0]!;
+        const result = await callMcp("add_to_cart", { operation: "set_quantity", dish_id: line.dishId, quantity: targetQty });
+        await afterCartMutation(result);
+        const text = `Updated ${line.name} to quantity ${targetQty}.`;
+        await persistMessage(db, conversationId, "assistant", text);
+        await emit({ type: "assistant_text_delta", text });
+        await saveState({ lastToolJournal: journal });
+        await emit({ type: "message_completed", conversationId });
+        return { assistantText: text };
+      }
+      if (cartNow.items.length > 1) {
+        const question = `Which item should I make ${targetQty}? Your cart has: ${cartNow.items.map((i) => i.name).join(", ")}.`;
+        await persistMessage(db, conversationId, "assistant", question);
+        await saveState({ pendingClarification: { question, kind: "ambiguous_quantity" }, lastToolJournal: journal });
+        await emit({ type: "clarification_required", question, kind: "ambiguous_quantity" });
+        await emit({ type: "message_completed", conversationId });
+        return { assistantText: question };
+      }
+    }
+
     // ---- Deterministic ambiguity guards ----
     if (hasDanglingReference(userText) || /\b(something|anything|whatever|nice)\b/i.test(userText)) {
       const cartView = (await callMcp("view_cart", {}).catch(() => ({}))) as { items?: unknown[] };
@@ -470,6 +498,57 @@ export async function runAgentTurn(
       }
     }
 
+    // Preference memory: "order my usual" rebuilds the last real order in the cart via MCP.
+    // Never reorders automatically: availability, prices, diet, allergens and budget are
+    // revalidated by add_to_cart, and placement still needs a preview + explicit consent.
+    if (/\b(my usual|usual order|same as last time|order it again|repeat my last order|mera usual)\b/i.test(userText)) {
+      const [profile] = await db.select({ enabled: profiles.preferenceMemoryEnabled }).from(profiles).where(eq(profiles.userId, userId)).limit(1);
+      if (profile && profile.enabled === false) {
+        const text = "Preference memory is turned off for your account, so I can't rebuild your usual order. You can turn it back on in your profile.";
+        await persistMessage(db, conversationId, "assistant", text);
+        await emit({ type: "assistant_text_delta", text });
+        await saveState({ lastToolJournal: journal });
+        await emit({ type: "message_completed", conversationId });
+        return { assistantText: text };
+      }
+      const [lastOrder] = await db
+        .select({ id: orders.id, restaurantId: orders.restaurantId, placedAt: orders.placedAt })
+        .from(orders)
+        .where(and(eq(orders.userId, userId), sql`${orders.status} <> 'cancelled'`))
+        .orderBy(desc(orders.placedAt))
+        .limit(1);
+      if (!lastOrder) {
+        const text = "You don't have a previous order yet, so there's no usual to rebuild. Tell me what you'd like and I'll find it.";
+        await persistMessage(db, conversationId, "assistant", text);
+        await emit({ type: "assistant_text_delta", text });
+        await saveState({ lastToolJournal: journal });
+        await emit({ type: "message_completed", conversationId });
+        return { assistantText: text };
+      }
+      const previousItems = await db.select().from(orderItems).where(eq(orderItems.orderId, lastOrder.id));
+      const added: string[] = [];
+      const problems: string[] = [];
+      for (const item of previousItems) {
+        if (!item.dishId) continue;
+        try {
+          await callMcp("add_to_cart", { dish_id: item.dishId, quantity: item.quantity });
+          added.push(`${item.dishNameSnapshot} × ${item.quantity}`);
+        } catch (e) {
+          const code = e instanceof McpToolError ? e.code : "ERROR";
+          problems.push(`${item.dishNameSnapshot} (${code})`);
+        }
+      }
+      const text =
+        `From your last order (${lastOrder.placedAt.toLocaleDateString("en-IN")}): added ${added.join(", ") || "nothing"}` +
+        `${problems.length ? `. Couldn't add: ${problems.join(", ")}` : ""}. ` +
+        `These were re-checked against today's availability, prices, your diet, allergens and budget. Ask me to preview when you're ready to order.`;
+      await persistMessage(db, conversationId, "assistant", text);
+      await emit({ type: "assistant_text_delta", text });
+      await saveState({ lastToolJournal: journal, lastOrderId: lastOrder.id });
+      await emit({ type: "message_completed", conversationId });
+      return { assistantText: text };
+    }
+
     // Deterministic track resolution: "where is my order?" with no id → latest order via MCP.
     if (/\b(where is my order|track( my)? order|order status|status of (my|the) order)\b/i.test(userText) && !/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.test(userText)) {
       const [latest] = await db
@@ -481,6 +560,7 @@ export async function runAgentTurn(
       if (!latest) {
         const text = "You have no orders yet.";
         await persistMessage(db, conversationId, "assistant", text);
+        await emit({ type: "assistant_text_delta", text });
         await saveState({ lastToolJournal: journal });
         await emit({ type: "message_completed", conversationId });
         return { assistantText: text };
@@ -489,6 +569,7 @@ export async function runAgentTurn(
       await saveState({ lastToolJournal: journal, lastOrderId: latest.id });
       const text = `Your latest order is ${tracked.order.status} (total ₹${tracked.order.totalPaise / 100}). Tracking is simulated.`;
       await persistMessage(db, conversationId, "assistant", text);
+      await emit({ type: "assistant_text_delta", text });
       await emit({ type: "message_completed", conversationId });
       return { assistantText: text };
     }
@@ -505,6 +586,7 @@ export async function runAgentTurn(
       if (!mentionsDish && active.length === 0) {
         const text = "You have no active orders to cancel.";
         await persistMessage(db, conversationId, "assistant", text);
+        await emit({ type: "assistant_text_delta", text });
         await saveState({ lastToolJournal: journal });
         await emit({ type: "message_completed", conversationId });
         return { assistantText: text };
@@ -638,6 +720,22 @@ export async function runAgentTurn(
       }
     }
 
+    // Explicit ordering intent ("order karo", "place it") with no pending preview:
+    // prepare a preview deterministically. This never places an order.
+    const wantsOrder = /\b(order (it|this|now)|place (it|the order|this order)|checkout|confirm (the )?order)\b/i.test(
+      normalizeHinglish(userText),
+    );
+    if (wantsOrder) {
+      const rowNow = await loadConversation(db, userId, conversationId);
+      if (!rowNow.pendingConfirmationCiphertext) {
+        const cartNow = await callMcp<{ items?: unknown[] }>("view_cart", {}).catch(() => null);
+        if (cartNow && (cartNow.items?.length ?? 0) > 0) {
+          const sanitized = await runPreview({});
+          if (sanitized.pricing) finalText += "\n\nI've prepared the order preview above. Please confirm to place it.";
+        }
+      }
+    }
+
     if (!finalText.trim()) {
       finalText = "Done — see the updates above. Anything else you'd like?";
     }
@@ -647,6 +745,40 @@ export async function runAgentTurn(
     await updateConversation(db, conversationId, { state });
     await emit({ type: "message_completed", conversationId, usage });
     return { assistantText: finalText, usage };
+
+    /** Preview through MCP; the confirmation token is intercepted, encrypted and never returned to the model. */
+    async function runPreview(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+      if (requestBudgetRupees !== null) {
+        const proposed = typeof args.budget === "number" ? args.budget : Number.POSITIVE_INFINITY;
+        args.budget = Math.min(proposed, requestBudgetRupees);
+      }
+      const result = await callMcp<Record<string, unknown>>("preview_order", args, undefined);
+      const etaCheck = await revalidateEta("preview_order", result);
+      if (etaCheck.etaViolation) {
+        const rest = { ...etaCheck };
+        delete rest.confirmationToken;
+        return rest;
+      }
+      const token = result.confirmationToken as string | undefined;
+      if (typeof token === "string" && token.length > 0) {
+        const expiresAt = result.expiresAt ? new Date(String(result.expiresAt)) : new Date(Date.now() + 5 * 60 * 1000);
+        const requiresHV = result.requiresHighValueConfirmation === true;
+        state.pendingPreview = sanitizePreview(result);
+        state.pendingTotalPaise = (result.pricing as { totalPaise?: number } | undefined)?.totalPaise ?? null;
+        await updateConversation(db, conversationId, {
+          state,
+          checkoutState: "AWAITING_CONFIRMATION",
+          pendingConfirmationCiphertext: encryptSecret(token),
+          pendingConfirmationExpiresAt: expiresAt,
+          pendingCartVersion: typeof result.cartVersion === "number" ? result.cartVersion : null,
+          pendingRequiresHighValue: requiresHV,
+        });
+        await emit({ type: "order_preview", preview: sanitizePreview(result) });
+        await emit({ type: "confirmation_required", requiresHighValue: requiresHV, totalPaise: state.pendingTotalPaise });
+        if (requiresHV) await emit({ type: "high_value_confirmation_required", totalPaise: state.pendingTotalPaise, thresholdPaise: HIGH_VALUE_THRESHOLD_PAISE });
+      }
+      return sanitizePreview(result);
+    }
 
     async function dispatchTool(name: string, rawArgs: Record<string, unknown>): Promise<Record<string, unknown>> {
       const args: Record<string, unknown> = { ...rawArgs };
@@ -708,37 +840,7 @@ export async function runAgentTurn(
             if (args.acknowledge_high_value === true) {
               return { error: { code: "HIGH_VALUE_REQUIRES_USER", message: "High-value acknowledgment requires the user's explicit confirmation step, not a model call." } };
             }
-            if (requestBudgetRupees !== null) {
-              const proposed = typeof args.budget === "number" ? args.budget : Number.POSITIVE_INFINITY;
-              args.budget = Math.min(proposed, requestBudgetRupees);
-            }
-            const result = await callMcp<Record<string, unknown>>(name, args, undefined);
-            const etaCheck = await revalidateEta(name, result);
-            if (etaCheck.etaViolation) {
-              // Do not keep a confirmation for an order that violates the active ETA ceiling.
-              const rest = { ...etaCheck };
-              delete rest.confirmationToken;
-              return rest;
-            }
-            const token = result.confirmationToken as string | undefined;
-            if (typeof token === "string" && token.length > 0) {
-              const expiresAt = result.expiresAt ? new Date(String(result.expiresAt)) : new Date(Date.now() + 5 * 60 * 1000);
-              const requiresHV = result.requiresHighValueConfirmation === true;
-              state.pendingPreview = sanitizePreview(result);
-              state.pendingTotalPaise = (result.pricing as { totalPaise?: number } | undefined)?.totalPaise ?? null;
-              await updateConversation(db, conversationId, {
-                state,
-                checkoutState: "AWAITING_CONFIRMATION",
-                pendingConfirmationCiphertext: encryptSecret(token),
-                pendingConfirmationExpiresAt: expiresAt,
-                pendingCartVersion: typeof result.cartVersion === "number" ? result.cartVersion : null,
-                pendingRequiresHighValue: requiresHV,
-              });
-              await emit({ type: "order_preview", preview: sanitizePreview(result) });
-              await emit({ type: "confirmation_required", requiresHighValue: requiresHV, totalPaise: state.pendingTotalPaise });
-              if (requiresHV) await emit({ type: "high_value_confirmation_required", totalPaise: state.pendingTotalPaise, thresholdPaise: HIGH_VALUE_THRESHOLD_PAISE });
-            }
-            return sanitizePreview(result);
+            return runPreview(args);
           }
           case "track_order": {
             if (typeof args.order_id !== "string") {

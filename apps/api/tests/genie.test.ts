@@ -413,6 +413,107 @@ describe("deterministic consent controller", () => {
   });
 });
 
+describe("Hinglish controller paths (Phase 06)", () => {
+  it("bare 'do kar do' sets the single cart line to quantity 2 without the model", async () => {
+    const token = await evalToken();
+    const convId = await newConversation(token);
+    await fetch(`${baseUrl}/api/cart/items`, { method: "POST", headers: authH(token), body: JSON.stringify({ dishId: "D0001", quantity: 1 }) });
+    const events = await sendMessage(token, convId, "Do kar do");
+    expect(mock.requests).toHaveLength(0);
+    expect(events.some((e) => e.type === "tool_completed")).toBe(true);
+    const cart = (await (await fetch(`${baseUrl}/api/cart`, { headers: authH(token) })).json()) as { items: { quantity: number }[] };
+    expect(cart.items[0]?.quantity).toBe(2);
+  });
+  it("'order karo' prepares a preview (never places) and the following Hinglish yes places", async () => {
+    const token = await evalToken();
+    const convId = await newConversation(token);
+    mock.script(
+      { toolCalls: [{ name: "add_to_cart", args: { dish_id: "D0001" } }] },
+      { text: "Added it." },
+    );
+    const turn1 = await sendMessage(token, convId, "Jain Paneer Bowl cart mein daalo aur order karo");
+    expect(turn1.some((e) => e.type === "order_preview")).toBe(true);
+    expect(await db.select().from(orders)).toHaveLength(0);
+    expect((await convRow(convId))?.checkoutState).toBe("AWAITING_CONFIRMATION");
+    await sendMessage(token, convId, "Haan, order confirm karo");
+    expect(await db.select().from(orders)).toHaveLength(1);
+  });
+});
+
+describe("preference memory & live tracking (Phase 06)", () => {
+  it("'order my usual' rebuilds the last real order in the cart via MCP without auto-ordering", async () => {
+    const token = await evalToken();
+    const headers = authH(token);
+    await fetch(`${baseUrl}/api/cart/items`, { method: "POST", headers, body: JSON.stringify({ dishId: "D0001", quantity: 2 }) });
+    const pv = (await (await fetch(`${baseUrl}/api/cart/preview`, { method: "POST", headers, body: "{}" })).json()) as { confirmationToken: string };
+    const placed = await fetch(`${baseUrl}/api/orders`, { method: "POST", headers, body: JSON.stringify({ confirmationToken: pv.confirmationToken }) });
+    expect(placed.status).toBe(201);
+
+    const convId = await newConversation(token);
+    const events = await sendMessage(token, convId, "Order my usual");
+    expect(mock.requests).toHaveLength(0); // deterministic path, no model needed
+    expect(events.some((e) => e.type === "tool_completed")).toBe(true);
+    const cart = (await (await fetch(`${baseUrl}/api/cart`, { headers })).json()) as { items: { dishId: string; quantity: number }[] };
+    expect(cart.items).toHaveLength(1);
+    expect(cart.items[0]?.dishId).toBe("D0001");
+    expect(cart.items[0]?.quantity).toBe(2);
+    // No automatic reorder: the rebuilt cart is not an order.
+    expect(await db.select().from(orders)).toHaveLength(1);
+  });
+  it("derived preferences are own-history only, inspectable and disableable", async () => {
+    const token = await evalToken();
+    const headers = authH(token);
+    const me = (await (await fetch(`${baseUrl}/api/auth/me`, { headers })).json()) as { user: { id: string }; preferenceMemoryEnabled: boolean };
+    expect(me.preferenceMemoryEnabled).toBe(true);
+    const derived = (await (await fetch(`${baseUrl}/api/preferences/derived`, { headers })).json()) as { source: string; enabled: boolean };
+    expect(derived.source).toContain("own order history");
+    expect(derived.enabled).toBe(true);
+    const other = await evalToken();
+    const otherDerived = (await (await fetch(`${baseUrl}/api/preferences/derived`, { headers: authH(other) })).json()) as { totalOrdersConsidered: number };
+    expect(otherDerived.totalOrdersConsidered).toBe(0); // no cross-user leakage
+    const disabled = await fetch(`${baseUrl}/api/preferences/memory`, {
+      method: "DELETE",
+      headers: { Authorization: headers.Authorization },
+    });
+    expect(disabled.status).toBe(200);
+    const convId = await newConversation(token);
+    const events = await sendMessage(token, convId, "Order my usual");
+    expect(JSON.stringify(events)).toContain("turned off");
+    void me.user.id;
+  });
+  it("live order SSE stream reports persisted status transitions and ends", async () => {
+    process.env.ORDER_SIM_CYCLE_MS = "600";
+    const token = await evalToken();
+    const headers = authH(token);
+    await fetch(`${baseUrl}/api/cart/items`, { method: "POST", headers, body: JSON.stringify({ dishId: "D0001", quantity: 1 }) });
+    const pv = (await (await fetch(`${baseUrl}/api/cart/preview`, { method: "POST", headers, body: "{}" })).json()) as { confirmationToken: string };
+    const placed = (await (await fetch(`${baseUrl}/api/orders`, { method: "POST", headers, body: JSON.stringify({ confirmationToken: pv.confirmationToken }) })).json()) as { order: { id: string } };
+
+    const controller = new AbortController();
+    const res = await fetch(`${baseUrl}/api/orders/${placed.order.id}/events`, { headers, signal: controller.signal });
+    expect(res.headers.get("content-type")).toContain("text/event-stream");
+    const reader = res.body!.getReader();
+    const decoder = new TextDecoder();
+    let text = "";
+    const deadline = Date.now() + 15000;
+    while (Date.now() < deadline) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      text += decoder.decode(value, { stream: true });
+      if (text.includes("order_stream_end")) break;
+    }
+    controller.abort();
+    const statuses = [...text.matchAll(/event: order_status\ndata: (\{.*?\})\n\n/g)].map((m) => JSON.parse(m[1]!) as { order: { status: string } });
+    expect(statuses.length).toBeGreaterThan(0);
+    expect(text).toContain("order_stream_end");
+    // A different user cannot subscribe to this order's stream.
+    const stranger = await evalToken();
+    const denied = await fetch(`${baseUrl}/api/orders/${placed.order.id}/events`, { headers: authH(stranger) });
+    expect(denied.status).toBe(404);
+    await denied.body?.cancel();
+  });
+});
+
 describe("cookie browser session (MCP bearer untouched)", () => {
   it("login sets httpOnly cookie; cookie mutations need X-TG-Request; header auth still works", async () => {
     const login = await fetch(`${baseUrl}/api/auth/login`, {

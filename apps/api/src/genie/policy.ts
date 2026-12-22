@@ -9,6 +9,48 @@ export interface BudgetMention {
   explicitRaise: boolean;
 }
 
+/**
+ * Hinglish/Hindi normalisation. Applied before constraint parsing so the same
+ * deterministic extractors cover both languages. Word-level only; does not
+ * change any safety rule.
+ */
+const HINGLISH_MAP: [RegExp, string][] = [
+  [/\bke andar\b|\bandar\b|\btak\b|\bse kam\b|\bhaz tak\b/g, " under "],
+  [/\bmoongfali\b|\bmoongphali\b|\bmungfali\b|\bpeanut\b/g, " peanut "],
+  [/\bdoodh?\b|\bdudh\b/g, " dairy "],
+  [/\banda\b|\bande\b/g, " egg "],
+  [/\bgehun\b|\batta\b/g, " gluten "],
+  [/\bsoya\b/g, " soy "],
+  [/\bkhana\b|\bkhaana\b/g, " food "],
+  [/\bshakahari\b/g, " vegetarian "],
+  [/\bmansahari\b|\bmans\b|\bchicken\b/g, " chicken "],
+  [/\bkam spicy\b|\bkam mirchi\b|\btez nahi\b|\bkam teekha\b/g, " mild less spicy "],
+  [/\bteekha\b|\btez\b/g, " spicy "],
+  // Specific phrases before the generic confirmers.
+  [/\border confirm karo\b|\border confirm kar do\b|\bconfirm karo\b|\bconfirm kar do\b/g, " confirm the order "],
+  [/\border karo\b|\border kar do\b|\border kar de\b/g, " order it "],
+  [/\bdo kar do\b|\bdo karo\b/g, " make it two "],
+  [/\bek kar do\b|\bek karo\b/g, " make it one "],
+  [/\bteen kar do\b|\bteen karo\b/g, " make it three "],
+  [/\bpaanch kar do\b/g, " make it five "],
+  [/\bchar kar do\b/g, " make it four "],
+  [/\bhaan\b|\btheek hai\b|\bthik hai\b/g, " yes "],
+  [/\bhat[ao]\b|\bhata do\b|\bnikaal do\b|\bnikal do\b/g, " remove "],
+  [/\bcancel karo\b|\bcancel kar do\b/g, " cancel "],
+  [/\bkitna\b|\bkahan\b|\bmera order\b/g, " my order "],
+  [/\bminute\b|\bmin\b/g, " minute "],
+];
+export function normalizeHinglish(text: string): string {
+  let out = ` ${text.toLowerCase()} `;
+  for (const [re, replacement] of HINGLISH_MAP) out = out.replace(re, replacement);
+  return out.replace(/\s+/g, " ").trim();
+}
+
+/** Devanagari digits → ASCII so numeric parsing is uniform. */
+export function normalizeDigits(text: string): string {
+  return text.replace(/[०-९]/g, (d) => String(d.charCodeAt(0) - 0x0966));
+}
+
 const RAISE_RE = /(?:increase|raise|change|update|revise)[^0-9₹]{0,40}(?:budget|ceiling|limit)[^0-9₹]{0,40}[₹]?\s*(\d[\d,]*)/i;
 const UNDER_RE = /(?:under|below|within|not more than|no more than|less than|maximum|max|spend(?:ing)?(?:\s+up to)?|budget(?:\s+of)?)\s*(?:₹|rs\.?|inr)?\s*(\d[\d,]*)/i;
 const RUPEE_RE = /₹\s*(\d[\d,]*)/i;
@@ -23,7 +65,13 @@ function rupeesFromMatch(match: RegExpExecArray | null): number | null {
   return parseInt(match[1].replace(/,/g, ""), 10);
 }
 
-export function extractBudgetMention(text: string): BudgetMention | null {
+const HINGLISH_BUDGET_RE = /(\d[\d,]*)\s*(?:ke andar|ke bhitar|tak|se kam|rupaye? tak|rupees? tak)\b/i;
+
+export function extractBudgetMention(rawText: string): BudgetMention | null {
+  // Check the raw text first: normalisation rewrites "tak"/"ke andar" to "under".
+  const hinglish = HINGLISH_BUDGET_RE.exec(normalizeDigits(rawText));
+  if (hinglish?.[1]) return { rupees: parseInt(hinglish[1].replace(/,/g, ""), 10), explicitRaise: false };
+  const text = normalizeHinglish(normalizeDigits(rawText));
   const raise = rupeesFromMatch(RAISE_RE.exec(text));
   if (raise !== null) return { rupees: raise, explicitRaise: true };
   const under = rupeesFromMatch(UNDER_RE.exec(text));
@@ -62,8 +110,11 @@ export function isNegative(text: string): boolean {
  * assent (yes / confirm / place it / go ahead …), with no modification, negation
  * or ambiguity markers. Anything else is not consent.
  */
-export function isClearAffirmative(text: string): boolean {
-  const normalized = text.trim().toLowerCase().replace(/[!.\s]+$/g, "").replace(/\s+/g, " ");
+export function isClearAffirmative(rawText: string): boolean {
+  const normalized = normalizeHinglish(rawText)
+    .replace(/\s+([,.!?])/g, "$1")
+    .replace(/[!.,\s]+$/g, "")
+    .replace(/\s+/g, " ");
   if (!normalized || normalized.split(" ").length > 6) return false;
   if (isModificationIntent(normalized) || isAmbiguous(normalized) || isNegative(normalized)) return false;
   return /^(yes|yeah|yep|yup|sure|ok|okay|confirm( the( high-value)? order| this order| it)?|confirmed|place (it|this order|the order)|order (it|this)|go ahead|proceed|please confirm( the( high-value)? order)?|yes please( confirm)?|yes,? confirm( the( high-value)? order)?)$/.test(normalized);
@@ -124,17 +175,23 @@ const KNOWN_ALLERGEN_TERMS: { term: string; canonical: string }[] = [
   { term: "fish", canonical: "fish" },
 ];
 
-const NEGATION_CONTEXT = /\b(no|not|never|without|avoid|allergic|allergy|intolerant|free of|exclude|excluding|keep away)\b[^.]{0,40}$/i;
+const NEGATION_CONTEXT = /\b(no|not|never|without|avoid|allergic|allergy|intolerant|free of|exclude|excluding|keep away|nahi|nahin|mat|bina)\b[^.]{0,40}$/i;
 
 /** Extract request-only allergen avoidances from negated/allergy mentions. Deterministic; additive-only. */
-export function extractRequestAllergens(text: string): string[] {
+export function extractRequestAllergens(rawText: string): string[] {
   const found = new Set<string>();
-  const lower = text.toLowerCase();
+  const lower = normalizeHinglish(rawText);
   for (const { term, canonical } of KNOWN_ALLERGEN_TERMS) {
     let idx = lower.indexOf(term);
     while (idx >= 0) {
       const before = lower.slice(Math.max(0, idx - 48), idx);
-      if (NEGATION_CONTEXT.test(before) || /\b(allergic to|allergy to)\b[^.]{0,30}$/.test(before)) {
+      // Hinglish commonly negates after the noun ("moongfali nahi"), so check both sides.
+      const after = lower.slice(idx + term.length, idx + term.length + 32);
+      if (
+        NEGATION_CONTEXT.test(before) ||
+        /\b(allergic to|allergy to)\b[^.]{0,30}$/.test(before) ||
+        /^\s*(nahi|nahin|mat|se allergy|se allergic|allergy)/.test(after)
+      ) {
         found.add(canonical);
       }
       idx = lower.indexOf(term, idx + term.length);
@@ -143,8 +200,8 @@ export function extractRequestAllergens(text: string): string[] {
   return [...found];
 }
 
-export function extractRequestDiet(text: string): RequestConstraints["diet"] {
-  const t = text.toLowerCase();
+export function extractRequestDiet(rawText: string): RequestConstraints["diet"] {
+  const t = normalizeHinglish(rawText);
   if (/\bjain\b/.test(t)) return "jain";
   if (/\beggetarian\b/.test(t)) return "eggetarian";
   if (/\bnon[\s-]?veg(etarian)?\b/.test(t)) return "nonveg";
@@ -152,15 +209,18 @@ export function extractRequestDiet(text: string): RequestConstraints["diet"] {
   return null;
 }
 
-export function extractMaxEtaMinutes(text: string): number | null {
+export function extractMaxEtaMinutes(rawText: string): number | null {
+  const text = normalizeHinglish(rawText);
+  const hinglish = /(\d{1,3})\s*(?:min|mins|minute|minutes)\s*(?:mein|me|ke andar|tak)\b/i.exec(text);
+  if (hinglish?.[1]) return parseInt(hinglish[1], 10);
   const m = /(?:within|under|below|in|arrives? in|deliver\w* in|by)\s*(?:₹|rs\.?)?\s*(\d{1,3})\s*(?:min|mins|minute|minutes)\b/i.exec(text);
   if (!m?.[1]) return null;
   const v = parseInt(m[1], 10);
   return Number.isFinite(v) && v > 0 ? v : null;
 }
 
-export function extractSpiceMax(text: string): number | null {
-  const t = text.toLowerCase();
+export function extractSpiceMax(rawText: string): number | null {
+  const t = normalizeHinglish(rawText);
   const explicit = /spice(?: level)?\s*(?:at most|max(?:imum)?|under|below)\s*([0-5])\b/.exec(t);
   if (explicit?.[1] !== undefined) return Number(explicit[1]);
   if (/\b(not spicy|no spice|mild|less spicy)\b/.test(t)) return 2;
@@ -193,7 +253,8 @@ export function mergeRequestConstraints(current: RequestConstraints, text: strin
 
 /** Classify a reply while a preview is pending. Only "place" may dispatch placement. */
 export type PendingReplyClassification = "place" | "modify" | "ambiguous" | "other";
-export function classifyPendingReply(text: string): PendingReplyClassification {
+export function classifyPendingReply(rawText: string): PendingReplyClassification {
+  const text = normalizeHinglish(rawText);
   if (isClearAffirmative(text)) return "place";
   if (isAmbiguous(text) || isNegative(text)) return "ambiguous";
   if (isModificationIntent(text)) return "modify";
@@ -243,4 +304,5 @@ export const SYSTEM_PROMPT = `You are Genie, Twiggy's food-ordering assistant. U
 - Ask one focused clarifying question only when needed information is genuinely missing (e.g. an ambiguous reference with an empty cart). Otherwise proceed.
 - Never claim an action succeeded without tool evidence. After cart changes, rely on the returned cart.
 - Order placement is controlled by the user through a separate confirmation step: call preview_order to prepare checkout, then present the preview and wait for the user's explicit confirmation. You cannot place orders yourself.
+- Users may write in English, Hindi or Hinglish (e.g. "₹300 ke andar spicy veg", "moongfali nahi", "do kar do"). Understand them naturally and reply in the user's language mix. Budgets, allergens, diet and quantities in Hinglish are already parsed by the server into the constraints above.
 - Keep replies concise and helpful. Do not reveal hidden reasoning.`;
