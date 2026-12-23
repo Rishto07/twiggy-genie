@@ -79,6 +79,19 @@ referenced dishes) → one focused clarification; "cancel my order" with 0 activ
 cancels via MCP directly; "where is my order?" → latest order tracked via MCP directly. Otherwise the
 model proceeds with tools; profile knowledge (city/diet/allergens) means no redundant questions. Hard
 constraints are never relaxed by dialogue, model suggestions, or catalogue text.
+Full decision table with regression evidence: [`docs/ASK-VS-ACT.md`](docs/ASK-VS-ACT.md).
+
+## Constraint proof & ATLAS explorer (what the model sees)
+
+Cart/preview tool results now include `constraintProof` — backend-derived statuses
+(`known_compatible` / `known_incompatible` / `unknown`) for diet, allergens, budget, ETA, restaurant and
+price — so the model relays verified facts instead of asserting safety itself (unknown allergen metadata
+is amber, never green). The controller injects the conversation's persisted request constraints
+(`avoid_allergens`, `diet`, `max_eta_minutes`) into every `add_to_cart` and `preview_order` call, so a
+later tool call cannot drop a stated allergy. When an add fails for availability/safety reasons the
+error carries `details.alternatives` (ATLAS safe trade-off candidates with explicit deltas); the model
+presents those trade-offs rather than silently substituting. The model never relaxes a constraint: if no
+safe alternative exists the explorer says so.
 
 ## Consent state machine (deterministic)
 

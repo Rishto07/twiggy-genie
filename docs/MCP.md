@@ -51,6 +51,9 @@ Canonical external naming is **snake_case**; money is integer paise in `*_paise`
 ### 1. search_restaurants
 Input: `city?, cuisine?, q?, diet?, avoid_allergens?[], min_price?, max_price? (₹), min_rating?, spice_max?, max_eta_minutes?, include_unavailable?, sort?, page?, limit?`
 Profile diet/allergens/budget apply automatically; caller filters may only **tighten** them.
+`sort` ∈ `rating | eta | priceAsc | priceDesc | atlas` — `atlas` is the transparent weighted ranking
+(quality 0.35 / value 0.25 / speed 0.25 / affinity 0.15, stable tie-breaks); ranked results carry
+`atlas {score, why[]}` so the ordering is auditable.
 Output: `{filters, pagination, restaurants[]}` — each restaurant with structured facts, `available`,
 `eta {etaMinutes, prepMinutes, travelMinutes, distanceKm, distanceSource}` and matching `dishes[]`
 (id, name, pricePaise/price, vegType, jainFriendly, spiceLevel, allergens, allergyInfoUnknown,
@@ -67,18 +70,29 @@ Read-only.
 Input: `operation` ∈ `add` (default) | `set_quantity` | `remove` | `clear`;
 `dish_id` required except for `clear`; `quantity` required for `set_quantity` (0 removes), default 1 for `add`.
 Conditional requirements are enforced by schema refinement (protocol error if violated).
+Optional tighten-only request constraints: `budget` (₹ ceiling persisted on the cart),
+`avoid_allergens[]` and `diet` — additive to the profile, never a waiver (Genie passes the
+conversation's persisted allergens/diet on every mutation so a later call cannot drop them).
 `clear` is explicit only — never inferred. One-restaurant-per-cart, diet/allergen/budget/availability
 enforced server-side; failures leave the cart unchanged and do not bump its version.
-Output: full cart view + `operation`, `safetyStatus`, `effectiveBudgetPaise`, `remainingBudgetPaise`.
+Availability/safety failures (`RESTAURANT_CLOSED`, `DISH_NOT_FOUND`, `DIET_RESTRICTION`,
+`ALLERGEN_RESTRICTION`, `UNKNOWN_ALLERGEN_METADATA`) return their coded error with
+`details.alternatives` — safe ATLAS trade-off candidates (hard constraints already applied) — so the
+caller recovers with explicit deltas instead of a silent substitution.
+Output: full cart view + `operation`, `safetyStatus`, `effectiveBudgetPaise`, `remainingBudgetPaise`,
+and `constraintProof` (see below).
 
 ### 4. view_cart
-Input: `{}`. Output: cart (id, version), restaurant, ETA, items with per-item compatibility,
-pricing breakdown, `checkoutEligible`, budget headroom. Read-only; creates no confirmation.
+Input: `{}`. Output: cart (id, version), restaurant, ETA, items with per-item compatibility
+(`dietCompatible`, `allergenSafe`, `allergyInfoUnknown`), pricing breakdown, `checkoutEligible`,
+budget headroom and `constraintProof`. Read-only; creates no confirmation.
 
 ### 5. preview_order
 Two modes, one tool:
-- **Normal** (`{}`, optional tighten-only `budget` ₹): validates the cart and returns
-  `{confirmationId, confirmationToken, expiresAt (~5 min), cartVersion, restaurant, eta, delivery, items, pricing, safetyStatus:"passed", requiresHighValueConfirmation, highValueConfirmed:false}`.
+- **Normal** (`{}`, optional tighten-only `budget` ₹, optional `avoid_allergens[]`, `diet`,
+  `max_eta_minutes` for the proof): validates the cart — including any caller-supplied request
+  constraints, which fail the preview with a coded error if violated — and returns
+  `{confirmationId, confirmationToken, expiresAt (~5 min), cartVersion, restaurant, eta, delivery, items, pricing, safetyStatus:"passed", requiresHighValueConfirmation, highValueConfirmed:false, constraintProof}`.
   **Show this preview and obtain the user's consent before calling `place_order`** — the description
   instructs this, but authorization is enforced by the server-side confirmation state, not by text.
 - **High-value acknowledgment** (`acknowledge_high_value:true` + `confirmation_id` from a prior preview):
@@ -110,6 +124,35 @@ PLACED/ACCEPTED; otherwise `INVALID_STATE`. Cross-user orders return `ORDER_NOT_
 `CONFIRMATION_CONSUMED` · `CONFIRMATION_STALE` · `HIGH_VALUE_CONFIRMATION_REQUIRED` ·
 `HIGH_VALUE_NOT_REQUIRED` · `ORDER_NOT_FOUND` · `INVALID_STATE` · `INVALID_ARGUMENT` ·
 `INTERNAL_ERROR` (no stack traces/SQL/secrets ever returned).
+
+## Constraint proof (cart & preview outputs)
+
+Every cart view and order preview carries `constraintProof` — computed by the backend from
+authoritative state, never model-authored:
+
+```
+constraintProof: {
+  source: "twiggy_backend",
+  diet:      { status, detail, profile }            // known_compatible | known_incompatible | unknown
+  allergens: { status, detail, avoided[], conflicts[], unknownMetadataDishes[] }
+  budget:    { status, detail, totalPaise, ceilingPaise, remainingPaise }
+  eta:       { status, detail, etaMinutes, prepMinutes, travelMinutes, withinLimitMinutes, simulated: true }
+  restaurant:{ status, detail, available }
+  price:     { status, detail, totalPaise, source: "catalogue" }
+}
+```
+
+Trivalent statuses are honest: unrecorded allergen metadata reports `unknown` ("not marked safe"),
+never `known_compatible`. The web UI renders these as green/red/amber chips.
+
+## Safe trade-off explorer (REST, non-tool)
+
+`GET /api/alternatives?dishId=D0005[&restaurantId=][&maxEtaMinutes=][&limit=1..5][&city=]` (auth)
+returns ranked alternatives for an unavailable pick with explicit `tradeOffs[]` (price/eta/rating/spice
+deltas vs the failed target), `atlas {score, why[]}` and `hardConstraintsSatisfied[]`. Hard constraints
+are filters — if nothing qualifies the response is `{alternatives: [], emptyReason}` stating constraints
+were not relaxed. The same payload is attached as `details.alternatives` to add_to_cart failures with
+availability/safety codes. Deterministic proof: `apps/api/tests/atlas-explorer.test.ts`.
 
 ## Security model
 

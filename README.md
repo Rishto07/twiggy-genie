@@ -4,7 +4,18 @@ Order food using natural language — via a Twiggy Commerce API, a remote MCP se
 web app — with dietary, allergen, budget and confirmation safety enforced by deterministic backend code,
 never by an LLM's goodwill. Built for India AI Open 2026 (AI Engineer — Build track).
 
-**Phase 06 (this state): Ascension.** Adds Hinglish constraint/consent parsing, live pushed order
+**Project Olympus (this state).** Production-hardening release: idempotent DB bootstrap + four-state
+health contract, ORACLE evaluator validation of the corrected (v2) scoring methodology, the MCP
+output-schema fix with listTools-first verification of all 8 tools, **Constraint Proof** (backend-derived
+trivalent verification on every cart/preview, request-only tightenings enforced server-side), **ATLAS**
+(transparent weighted ranking + safe trade-off explorer that never relaxes a constraint), the
+**ask-vs-act decision table** with regression suite, a 32-case adversarial catalog with an explicit
+deterministic/live split, and full documentation honesty (the historical "39/40 = 97.5%" claim is
+superseded by **10 PASS · 19 FAIL · 11 NEEDS_RERUN · 0 orders**). Feature-by-feature status:
+[`docs/RELEASE-REPORT.md`](docs/RELEASE-REPORT.md). Live-LLM runs remain BLOCKED (no provider key);
+production deployment is REQUIRES HUMAN ACTION ([`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)).
+
+**Phase 06: Ascension.** Adds Hinglish constraint/consent parsing, live pushed order
 tracking (SSE), preference memory ("order my usual", inspectable and disableable), voice input in the
 Genie UI, a production deployment blueprint (`render.yaml`, Dockerfiles, `docs/DEPLOYMENT.md`), and a
 corrected evaluation methodology (v2, positive-evidence scoring) that honestly re-scores the Phase 05
