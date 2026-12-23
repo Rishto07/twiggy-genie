@@ -81,6 +81,10 @@ async function connect(token: string) {
   const client = new TwiggyMcpClient(baseUrl, token);
   clients.push(client);
   const info = await client.connect();
+  // Real MCP clients (Inspector, Cursor, Claude…) call tools/list before any
+  // tools/call, which activates SDK output-schema validation. Always do the
+  // same here so schema/response mismatches fail our tests, not our judges.
+  await client.listTools();
   return { client, info };
 }
 const callErr = async (client: TwiggyMcpClient, name: string, args: Record<string, unknown>) => {

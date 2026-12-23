@@ -89,6 +89,8 @@ async function simClient(profile: Partial<SimUser>): Promise<TwiggyMcpClient> {
   const client = new TwiggyMcpClient(baseUrl, token);
   clients.push(client);
   await client.connect();
+  // Activate SDK output-schema validation exactly like a real external client.
+  await client.listTools();
   return client;
 }
 

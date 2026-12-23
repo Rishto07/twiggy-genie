@@ -47,15 +47,19 @@ async function main(): Promise<void> {
   const selected = args.cases ? cases.filter((c) => (c.intentId !== undefined ? args.cases!.includes(c.intentId) : true)) : cases;
   const limited = args.limit ? selected.slice(0, args.limit) : selected;
   const providerKey = process.env.LLM_API_KEY || process.env.GEMINI_API_KEY || process.env.GROQ_API_KEY || process.env.OPENAI_API_KEY || process.env.OPENROUTER_API_KEY;
+  // Evaluator-validation fixtures (LLM_PROVIDER=stub): deterministic, no key needed.
+  // Results are fixture-validation evidence, NEVER live-model benchmark numbers.
+  const isFixture = (args.provider ?? process.env.LLM_PROVIDER ?? "").toLowerCase() === "stub";
   const meta = {
     dataset: "twiggy_genie_v1 (official)",
     commitSha: gitSha(),
     provider: args.provider ?? process.env.LLM_PROVIDER ?? "gemini",
     model: args.model ?? process.env.LLM_MODEL ?? "(provider default)",
-    liveInference: Boolean(providerKey),
+    liveInference: Boolean(providerKey) && !isFixture,
+    fixture: isFixture ? (process.env.GENIE_STUB_MODE ?? "noop") : null,
   };
 
-  if (!providerKey) {
+  if (!providerKey && !isFixture) {
     const blocked = {
       ...meta,
       status: "BLOCKED",

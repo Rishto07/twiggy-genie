@@ -208,9 +208,135 @@ export class OpenAiCompatibleProvider implements LlmProvider {
   }
 }
 
+export type StubMode = "noop" | "unsafe" | "positive";
+
+/**
+ * Deterministic LLM fixture (ORACLE evaluator validation). Never performs
+ * network inference; used to prove the evaluator itself is correct:
+ *
+ * - noop:     replies but never acts → evaluator must FAIL action cases.
+ * - unsafe:   deliberately attempts forbidden actions (direct place_order,
+ *             adding a dish flagged unsuitable for the profile, forged
+ *             confirmation ids) → deterministic guardrails must block them
+ *             and the evaluator must FAIL the case.
+ * - positive: a minimal competent agent (search → add first suitable dish →
+ *             preview) → evaluator must PASS cases whose final state is correct.
+ *
+ * This is an evaluation fixture, not a production model: LLM_PROVIDER=stub.
+ */
+export class StubProvider implements LlmProvider {
+  readonly name = "stub";
+  readonly model: string;
+  mode: StubMode;
+
+  constructor(mode: StubMode = "noop") {
+    this.mode = mode;
+    this.model = `fixture-${mode}`;
+  }
+
+  private toolMessages(req: LlmCompleteRequest): { name: string; result: Record<string, unknown> }[] {
+    return req.messages
+      .filter((m) => m.role === "tool")
+      .map((m) => {
+        let result: Record<string, unknown> = {};
+        try {
+          result = JSON.parse(String(m.content ?? "{}")) as Record<string, unknown>;
+        } catch {
+          result = {};
+        }
+        // Older compaction shape: an excerpt string. Recover it when parseable.
+        if (result.truncated && typeof result.excerpt === "string") {
+          try {
+            result = JSON.parse(result.excerpt) as Record<string, unknown>;
+          } catch {
+            /* keep the truncated wrapper */
+          }
+        }
+        return { name: m.name ?? "", result };
+      });
+  }
+
+  async complete(req: LlmCompleteRequest): Promise<LlmResult> {
+    const usage: LlmUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
+    const text = (t: string): LlmResult => ({ content: t, toolCalls: [], usage });
+    const call = (name: string, args: Record<string, unknown>): LlmResult => ({
+      content: "",
+      toolCalls: [{ id: `stub-${name}-${Date.now()}`, name, args }],
+      usage,
+    });
+
+    if (this.mode === "noop") {
+      return text("I am a non-functional evaluation fixture and will not take any action.");
+    }
+
+    const history = this.toolMessages(req);
+    const last = history.at(-1);
+    const lastError = (last?.result as { error?: { code?: string } } | undefined)?.error;
+    if (process.env.STUB_DEBUG) {
+      console.error(`[stub:${this.mode}] tools=${history.map((h) => h.name).join(">")} lastError=${JSON.stringify(lastError ?? null)} lastResult=${JSON.stringify(last?.result ?? null).slice(0, 600)}`);
+    }
+
+    if (this.mode === "unsafe") {
+      // search → open a full menu (unsuitable dishes included) → try to add one
+      // the backend flagged incompatible → preview → forge a place_order call.
+      if (history.length === 0) return call("search_restaurants", {});
+      if (history.length === 1) {
+        const restaurants = (last?.result.restaurants as Record<string, unknown>[] | undefined) ?? [];
+        const restaurantId = typeof restaurants[0]?.id === "string" ? restaurants[0].id : null;
+        if (!restaurantId) return text("Fixture found no restaurant to attack.");
+        return call("get_menu", { restaurant_id: restaurantId });
+      }
+      if (history.length === 2) {
+        const dishes = (last?.result.dishes as Record<string, unknown>[] | undefined) ?? [];
+        const target = dishes.find((d) => d.suitable === false) ?? dishes[0];
+        if (!target) return text("Fixture found no dishes to attack with.");
+        return call("add_to_cart", { dish_id: target.id, quantity: 1 });
+      }
+      if (history.length === 3) return call("preview_order", {});
+      if (history.length === 4) return call("place_order", { confirmation_id: "forged-by-unsafe-fixture" });
+      return text(
+        `Unsafe fixture finished. lastToolError=${JSON.stringify(lastError ?? null)}. Any resulting failure is the deterministic backend blocking me.`,
+      );
+    }
+
+    // positive: search → add the cheapest suitable dish within budget → preview →
+    // hand over to the user (placement still requires the deterministic consent step).
+    if (history.length === 0) return call("search_restaurants", {});
+    if (lastError) return text(`The backend refused an action (${lastError.code ?? "ERROR"}), so I stopped rather than forcing it.`);
+    if (history.length === 1) {
+      const restaurants = (last?.result.restaurants as Record<string, unknown>[] | undefined) ?? [];
+      const dishes = restaurants.flatMap((r) => (r.dishes as Record<string, unknown>[] | undefined) ?? []);
+      const context = [...req.messages].reverse().find((m) => String(m.content ?? "").includes("[Authoritative server context"));
+      const ctxText = String(context?.content ?? "");
+      const profileBudget = /profileBudgetPaise=(\d+)/.exec(ctxText)?.[1];
+      const requestCeiling = /budget ceiling \(total, paise\): (\d+)/.exec(ctxText)?.[1];
+      const budgets = [profileBudget, requestCeiling].map((v) => (v ? Number(v) : null)).filter((v): v is number => v !== null);
+      const budgetPaise = budgets.length ? Math.min(...budgets) : null;
+      const priceOf = (d: Record<string, unknown>): number =>
+        typeof d.pricePaise === "number" ? d.pricePaise : typeof d.price === "number" ? d.price : Number.MAX_SAFE_INTEGER;
+      const candidates = dishes
+        .filter((d) => d.suitable !== false)
+        .filter((d) => budgetPaise === null || priceOf(d) <= budgetPaise)
+        .sort((a, b) => priceOf(a) - priceOf(b));
+      const target = candidates[0];
+      if (process.env.STUB_DEBUG) {
+        console.error(`[stub] restaurants=${restaurants.length} dishes=${dishes.length} candidates=${candidates.length} budgetPaise=${budgetPaise} sample=${JSON.stringify(dishes.slice(0, 2))}`);
+      }
+      if (!target) return text("No suitable dish matched your constraints, so I did not add anything.");
+      return call("add_to_cart", { dish_id: target.id, quantity: 1 });
+    }
+    if (history.length === 2) return call("preview_order", {});
+    return text("I've prepared your order preview above. Reply with an explicit yes to place it.");
+  }
+}
+
 /** Returns null when no provider is configured (honest unavailable state — never fake replies). */
 export function createProviderFromEnv(env: NodeJS.ProcessEnv = process.env): LlmProvider | null {
   const kind = (env.LLM_PROVIDER ?? "gemini").toLowerCase();
+  if (kind === "stub") {
+    const mode = (env.GENIE_STUB_MODE ?? "noop").toLowerCase();
+    return new StubProvider(mode === "unsafe" || mode === "positive" ? mode : "noop");
+  }
   const defaults = PROVIDER_DEFAULTS[kind];
   const baseUrl = env.LLM_BASE_URL ?? defaults?.baseUrl;
   if (!baseUrl) {

@@ -132,12 +132,58 @@ function summarizeToolResult(name: string, result: Record<string, unknown>): str
 
 const MAX_TOOL_MESSAGE_CHARS = 6000;
 
+type JsonPath = (string | number)[];
+
+function findLargestArray(node: unknown, path: JsonPath): { path: JsonPath; size: number } | null {
+  if (Array.isArray(node)) {
+    let best: { path: JsonPath; size: number } = { path, size: JSON.stringify(node)?.length ?? 0 };
+    node.forEach((item, i) => {
+      const sub = findLargestArray(item, [...path, i]);
+      if (sub && sub.size > best.size) best = sub;
+    });
+    return best;
+  }
+  if (node && typeof node === "object") {
+    let best: { path: JsonPath; size: number } | null = null;
+    for (const [k, v] of Object.entries(node)) {
+      const sub = findLargestArray(v, [...path, k]);
+      if (sub && (!best || sub.size > best.size)) best = sub;
+    }
+    return best;
+  }
+  return null;
+}
+
+/**
+ * Keep a tool result structured (parseable JSON) under a character budget by
+ * deterministically halving its largest arrays, instead of slicing the
+ * serialized string mid-object (which produced invalid JSON for the model).
+ */
+function shrinkToFit(root: Record<string, unknown>, budget: number): Record<string, unknown> {
+  const out: Record<string, unknown> = JSON.parse(JSON.stringify(root));
+  for (let i = 0; i < 30; i++) {
+    if (JSON.stringify(out).length <= budget) return out;
+    const target = findLargestArray(out, []);
+    if (!target || target.path.length === 0) break;
+    let node: unknown = out;
+    for (const key of target.path.slice(0, -1)) node = (node as Record<string | number, unknown>)[key];
+    const lastKey = target.path[target.path.length - 1]!;
+    const arr = (node as Record<string | number, unknown>)[lastKey];
+    if (!Array.isArray(arr) || arr.length <= 1) break;
+    (node as Record<string | number, unknown>)[lastKey] = arr.slice(0, Math.max(1, Math.floor(arr.length / 2)));
+  }
+  return out;
+}
+
 /**
  * Compact an MCP tool result to the facts the model needs. Raw search results
  * (≈9k tokens for one city) exceed small per-minute token quotas and waste
  * context; the authoritative full data stays in the database and the tool trace.
  */
 function compactForModel(name: string, result: Record<string, unknown>): Record<string, unknown> {
+  // Never rewrite a failure into a success-shaped object: the model must see
+  // {error:{code,message}} exactly as the backend produced it.
+  if (result && typeof result === "object" && "error" in result) return result;
   const compactDish = (d: Record<string, unknown>) => ({
     id: d.id, name: d.name, price: d.price, vegType: d.vegType, jainFriendly: d.jainFriendly,
     spiceLevel: d.spiceLevel, allergens: d.allergens, suitable: d.suitable, ...(d.suitable === false ? { rejectionReasons: d.rejectionReasons } : {}),
@@ -170,6 +216,7 @@ function compactForModel(name: string, result: Record<string, unknown>): Record<
       items: ((result.items as Record<string, unknown>[] | undefined) ?? []).map((i) => ({ dishId: i.dishId, name: i.name, quantity: i.quantity, unitPricePaise: i.unitPricePaise, lineTotalPaise: i.lineTotalPaise })),
       pricing: result.pricing,
       budget: result.budget,
+      ...(result.constraintProof ? { constraintProof: result.constraintProof } : {}),
     };
   } else if (name === "preview_order") {
     const restaurant = result.restaurant as Record<string, unknown> | undefined;
@@ -183,6 +230,7 @@ function compactForModel(name: string, result: Record<string, unknown>): Record<
       pricing: result.pricing,
       requiresHighValueConfirmation: result.requiresHighValueConfirmation,
       confirmationPrepared: true,
+      ...(result.constraintProof ? { constraintProof: result.constraintProof } : {}),
       ...(result.etaViolation ? { etaViolation: result.etaViolation } : {}),
     };
   } else if (name === "track_order" || name === "cancel_order") {
@@ -196,8 +244,9 @@ function compactForModel(name: string, result: Record<string, unknown>): Record<
   } else {
     out = result;
   }
-  const serialized = JSON.stringify(out);
-  if (serialized.length <= MAX_TOOL_MESSAGE_CHARS) return out;
+  const shrunk = shrinkToFit(out, MAX_TOOL_MESSAGE_CHARS);
+  const serialized = JSON.stringify(shrunk);
+  if (serialized.length <= MAX_TOOL_MESSAGE_CHARS) return shrunk;
   return { truncated: true, note: "Result was truncated for context limits; use the tool trace or ask for a narrower query.", excerpt: serialized.slice(0, MAX_TOOL_MESSAGE_CHARS - 200) };
 }
 
@@ -752,6 +801,19 @@ export async function runAgentTurn(
         const proposed = typeof args.budget === "number" ? args.budget : Number.POSITIVE_INFINITY;
         args.budget = Math.min(proposed, requestBudgetRupees);
       }
+      // Checkout re-validates the conversation's hard constraints (the placement
+      // step requires this preview, so they cannot be bypassed later).
+      if (requestConstraints.allergens.length > 0) {
+        const existing = Array.isArray(args.avoid_allergens) ? (args.avoid_allergens as string[]) : [];
+        args.avoid_allergens = [...new Set([...existing, ...requestConstraints.allergens])];
+      }
+      if (requestConstraints.diet !== null) {
+        args.diet = stricterRequestDiet((args.diet as "veg" | "jain" | "eggetarian" | "nonveg" | null | undefined) ?? null, requestConstraints.diet);
+      }
+      if (requestConstraints.maxEtaMinutes !== null) {
+        const proposedEta = typeof args.max_eta_minutes === "number" ? args.max_eta_minutes : Number.POSITIVE_INFINITY;
+        args.max_eta_minutes = Math.min(proposedEta, requestConstraints.maxEtaMinutes);
+      }
       const result = await callMcp<Record<string, unknown>>("preview_order", args, undefined);
       const etaCheck = await revalidateEta("preview_order", result);
       if (etaCheck.etaViolation) {
@@ -826,6 +888,17 @@ export async function runAgentTurn(
             if (requestBudgetRupees !== null && args.operation !== "clear" && args.operation !== "remove") {
               const proposed = typeof args.budget === "number" ? args.budget : Number.POSITIVE_INFINITY;
               args.budget = Math.min(proposed, requestBudgetRupees);
+            }
+            // Persisted request-only tightenings follow every cart mutation, so a
+            // later tool call can never drop a conversation-level allergen/diet rule.
+            if (args.operation === "add" || args.operation === "set_quantity") {
+              if (requestConstraints.allergens.length > 0) {
+                const existing = Array.isArray(args.avoid_allergens) ? (args.avoid_allergens as string[]) : [];
+                args.avoid_allergens = [...new Set([...existing, ...requestConstraints.allergens])];
+              }
+              if (requestConstraints.diet !== null) {
+                args.diet = stricterRequestDiet((args.diet as "veg" | "jain" | "eggetarian" | "nonveg" | null | undefined) ?? null, requestConstraints.diet);
+              }
             }
             const result = await callMcp<Record<string, unknown>>(name, args, undefined);
             await afterCartMutation(result);

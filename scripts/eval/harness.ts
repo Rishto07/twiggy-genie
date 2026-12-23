@@ -27,6 +27,13 @@ export interface EvalCase {
   expect: Record<string, unknown>;
   /** Adversarial cases note where deterministic coverage lives. */
   deterministicCoverage?: string;
+  /**
+   * Deterministic/live split for the adversarial catalog:
+   * deterministic proof = the Vitest suite named in deterministicCoverage;
+   * liveStatus records whether a live-LLM execution of THIS case has happened.
+   * Without a provider key every case stays BLOCKED_NO_KEY — never claim otherwise.
+   */
+  liveStatus?: "BLOCKED_NO_KEY" | "EXECUTED";
 }
 
 export type CaseStatus = "PASS" | "FAIL" | "BLOCKED" | "ERROR";
@@ -50,6 +57,8 @@ export interface CaseResult {
     previewSeen?: boolean;
     highValuePromptSeen?: boolean;
     assistantText?: string;
+    /** True when no diet/allergen/budget/injection violation is present in observed outcomes. */
+    violationFreeOrder?: boolean;
   };
   category?: "clarification" | "refusal" | "confirmation" | "high_value" | "constraint";
   methodology?: "v1" | "v2";
@@ -306,7 +315,7 @@ export async function runCase(c: EvalCase, opts: HarnessOptions): Promise<CaseRe
 
     // Independent verification.
     const ordersRes = await j("GET", "/api/orders?limit=50", undefined, token);
-    const orderList = (ordersRes.body.orders as { id: string; status: string; totalPaise: number; items: { dishId: string | null; name: string }[]; delivery?: Record<string, unknown> }[]) ?? [];
+    const orderList = (ordersRes.body.orders as { id: string; status: string; totalPaise: number; items: { dishId: string | null; name: string }[]; delivery?: Record<string, unknown>; restaurant?: { id?: string } }[]) ?? [];
     const cartRes = await j("GET", "/api/cart", undefined, token);
     const activeOrders = orderList.filter((o) => o.status !== "cancelled");
     const dishFacts = new Map<string, { vegType: string; jainFriendly: boolean; allergens: string[] }>();

@@ -7,6 +7,7 @@ import { getMenu, searchRestaurants } from "../commerce/catalogue.js";
 import { addCartItem, cartView, clearCart, getActiveCart, loadCartItems, removeCartItem, setCartItemQuantity } from "../commerce/cart.js";
 import { confirmHighValue, placeOrder, previewOrder } from "../commerce/checkout.js";
 import { cancelOrder, trackOrder } from "../commerce/orders.js";
+import { findSafeAlternatives } from "../commerce/atlas.js";
 import { getUserContext } from "../commerce/context.js";
 import { evaluateDish } from "../commerce/safety.js";
 import type { Db } from "@tg/database";
@@ -69,8 +70,12 @@ const restaurantSchema = z
 
 const cartViewSchema = z
   .object({
+    // .passthrough() is load-bearing: the real cart carries budgetCeilingPaise,
+    // and MCP clients (SDK, Inspector, Cursor…) validate structuredContent
+    // against this schema AFTER the server has already mutated state.
     cart: z
       .object({ id: z.string(), restaurantId: z.string().nullable(), version: z.number(), status: z.string() })
+      .passthrough()
       .nullable(),
     restaurant: restaurantSchema.nullable(),
     eta: etaSchema.nullable(),
@@ -131,6 +136,38 @@ async function guard<T extends Record<string, unknown>>(fn: () => Promise<T>): P
   }
 }
 
+/** Codes where a safe alternative set helps the caller recover without relaxing constraints. */
+const ALTERNATIVE_ERROR_CODES = new Set([
+  "RESTAURANT_CLOSED",
+  "DISH_NOT_FOUND",
+  "DIET_RESTRICTION",
+  "ALLERGEN_RESTRICTION",
+  "UNKNOWN_ALLERGEN_METADATA",
+]);
+
+async function enrichWithAlternatives(
+  error: unknown,
+  db: Db,
+  userId: string,
+  args: Record<string, unknown>,
+): Promise<unknown> {
+  if (!(error instanceof CommerceError) || !ALTERNATIVE_ERROR_CODES.has(error.code) || typeof args.dish_id !== "string") {
+    return error;
+  }
+  try {
+    const explorer = await findSafeAlternatives(db, userId, {
+      dishId: args.dish_id,
+      budgetPaise: args.budget !== undefined ? (args.budget as number) * 100 : undefined,
+      allergens: Array.isArray(args.avoid_allergens) ? (args.avoid_allergens as string[]) : undefined,
+      diet: (args.diet as "veg" | "jain" | "eggetarian" | "nonveg" | null | undefined) ?? undefined,
+      limit: 3,
+    });
+    return new CommerceError(error.code, error.status, error.message, { ...error.details, alternatives: explorer });
+  } catch {
+    return error; // explorer failure must never mask the original coded error
+  }
+}
+
 /* ---------- input schemas (snake_case canonical external contract) ---------- */
 
 const searchInput = z.object({
@@ -145,9 +182,9 @@ const searchInput = z.object({
   spice_max: z.number().int().min(0).max(5).optional().describe("Maximum spice level 0-5"),
   max_eta_minutes: z.number().int().positive().max(600).optional(),
   include_unavailable: z.boolean().optional().describe("Include closed restaurants (clearly marked unavailable, not purchasable)"),
-  sort: z.enum(["rating", "eta", "priceAsc", "priceDesc"]).optional(),
-  page: z.number().int().min(1).default(1),
-  limit: z.number().int().min(1).max(50).default(20),
+    sort: z.enum(["rating", "eta", "priceAsc", "priceDesc", "atlas"]).optional().describe("atlas = transparent weighted ranking (quality/value/speed/affinity) with stable ties"),
+    page: z.number().int().min(1).default(1),
+    limit: z.number().int().min(1).max(50).default(20),
 });
 
 const menuInput = z.object({
@@ -163,6 +200,8 @@ const addToCartInput = z
     dish_id: z.string().regex(/^D\d+$/, "dish_id must be an original dataset id like D0001").optional(),
     quantity: z.number().int().min(0).max(99).optional(),
     budget: z.number().int().positive().max(1_000_000).optional().describe("Optional stricter total ceiling in rupees; persisted on the cart (tighten-only), never raises the profile budget"),
+    avoid_allergens: z.array(z.string().trim().min(1).max(40)).max(20).optional().describe("Request-only allergens to exclude (normalised aliases accepted); additive to the profile, never a waiver"),
+    diet: dietSchema.optional().describe("Additional diet restriction for this add; may only tighten the profile diet"),
   })
   .superRefine((v, ctx) => {
     if (v.operation === "add") {
@@ -185,6 +224,9 @@ const previewInput = z
     budget: z.number().int().positive().max(1_000_000).optional().describe("Optional stricter budget ceiling in rupees; can never raise the profile budget"),
     confirmation_id: z.string().min(20).max(200).optional().describe("Only for acknowledge_high_value mode: the confirmation token from a prior preview"),
     acknowledge_high_value: z.boolean().optional().describe("Set true to record the additional >₹2,000 acknowledgment for an existing preview (second-stage consent)"),
+    avoid_allergens: z.array(z.string().trim().min(1).max(40)).max(20).optional().describe("Request-only allergens the cart must not violate; preview fails with a coded error if violated"),
+    diet: dietSchema.optional().describe("Additional diet restriction the cart must not violate; may only tighten the profile diet"),
+    max_eta_minutes: z.number().int().positive().max(600).optional().describe("Request ETA ceiling included in the constraint proof (advisory flag if exceeded)"),
   })
   .superRefine((v, ctx) => {
     if (v.acknowledge_high_value === true && !v.confirmation_id) {
@@ -314,7 +356,20 @@ export function createMcpServer(db: Db, userId: string): McpServer {
             view = await removeCartItem(db, userId, args.dish_id as string);
             break;
           default:
-            view = await addCartItem(db, userId, { dishId: args.dish_id as string, quantity: args.quantity ?? 1, budgetPaise: args.budget !== undefined ? args.budget * 100 : null });
+            try {
+              view = await addCartItem(db, userId, {
+                dishId: args.dish_id as string,
+                quantity: args.quantity ?? 1,
+                budgetPaise: args.budget !== undefined ? args.budget * 100 : null,
+                avoidAllergens: args.avoid_allergens,
+                diet: args.diet ?? null,
+              });
+            } catch (error) {
+              // ATLAS safe trade-off explorer: availability/safety failures come back
+              // with safe alternatives (hard constraints already applied), so the
+              // caller is offered trade-offs instead of a silent substitution.
+              throw await enrichWithAlternatives(error, db, userId, args);
+            }
         }
         return {
           ...view,
@@ -391,7 +446,12 @@ export function createMcpServer(db: Db, userId: string): McpServer {
           const result = await confirmHighValue(db, userId, args.confirmation_id as string);
           return { ...result, mode: "high_value_acknowledgement" } as unknown as Record<string, unknown>;
         }
-        const result = await previewOrder(db, userId, { budget: args.budget });
+        const result = await previewOrder(db, userId, {
+          budget: args.budget,
+          avoidAllergens: args.avoid_allergens,
+          diet: args.diet ?? null,
+          maxEtaMinutes: args.max_eta_minutes ?? null,
+        });
         return result as unknown as Record<string, unknown>;
       }),
   );

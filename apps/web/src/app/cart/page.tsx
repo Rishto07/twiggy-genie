@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { apiFetch } from "@/lib/api";
+import { ConstraintProofChips, type ConstraintProof } from "@/components/constraint-proof";
 
 interface CartItem {
   dishId: string;
@@ -18,6 +19,7 @@ interface CartView {
   eta: { etaMinutes: number } | null;
   items: CartItem[];
   pricing: { subtotalPaise: number; deliveryFeePaise: number; taxPaise: number; totalPaise: number; currency: string };
+  constraintProof?: ConstraintProof;
 }
 interface Preview {
   confirmationToken: string;
@@ -27,6 +29,7 @@ interface Preview {
   pricing: CartView["pricing"];
   eta: { etaMinutes: number };
   delivery: Record<string, unknown>;
+  constraintProof?: ConstraintProof;
 }
 
 const inr = (paise: number) => `₹${(paise / 100).toLocaleString("en-IN")}`;
@@ -120,6 +123,7 @@ export default function CartPage() {
             From <strong>{cart.restaurant?.name}</strong>
             {cart.eta ? ` · ETA about ${cart.eta.etaMinutes} min` : ""}
           </p>
+          <ConstraintProofChips proof={cart.constraintProof} />
           <ul className="clean">
             {cart.items.map((item) => (
               <li key={item.dishId} className="card">
@@ -153,6 +157,7 @@ export default function CartPage() {
             <section className="card" aria-label="Order preview">
               <h2>Confirm your order</h2>
               <p>Safety checks: passed · ETA about {preview.eta.etaMinutes} min</p>
+              <ConstraintProofChips proof={preview.constraintProof} />
               <p>Delivery: {preview.delivery.type === "address" ? `${String(preview.delivery.label ?? "Saved address")} — ${String(preview.delivery.line1 ?? "")}, ${String(preview.delivery.city ?? "")}` : `City: ${String(preview.delivery.city ?? "—")} (no saved street address)`}</p>
               <p><strong>Total payable: {inr(preview.pricing.totalPaise)}</strong></p>
               <p className="muted">This preview expires at {new Date(preview.expiresAt).toLocaleTimeString("en-IN")}. Changing your cart, profile or prices requires a fresh preview.</p>

@@ -8,6 +8,7 @@ import type { Db } from "@tg/database";
 import { assertCookieCsrf, resolveIdentity } from "../auth-context.js";
 import { CommerceError } from "./errors.js";
 import { getMenu, searchRestaurants } from "./catalogue.js";
+import { findSafeAlternatives } from "./atlas.js";
 import { addCartItem, cartView, clearCart, removeCartItem, setCartItemQuantity } from "./cart.js";
 import { confirmHighValue, placeOrder, previewOrder } from "./checkout.js";
 import { cancelOrder, listOrders, trackOrder } from "./orders.js";
@@ -38,6 +39,24 @@ export function registerCommerceRoutes(app: FastifyInstance, db: Db): void {
     const userId = await requireAuth(req);
     const { id } = restaurantParam.parse(req.params);
     return getMenu(db, userId, id);
+  });
+
+  // ATLAS safe trade-off explorer: alternatives for an unavailable pick.
+  // Hard constraints are filters — an empty list means nothing qualified.
+  const alternativesQuery = z
+    .object({
+      dishId: z.string().regex(/^D\d+$/).optional(),
+      restaurantId: z.string().regex(/^R\d+$/).optional(),
+      maxEtaMinutes: z.coerce.number().int().positive().max(600).optional(),
+      limit: z.coerce.number().int().min(1).max(5).default(3),
+      city: z.string().trim().min(1).max(80).optional(),
+    })
+    .refine((v) => Boolean(v.dishId || v.restaurantId), { message: "dishId or restaurantId is required" });
+
+  app.get("/api/alternatives", async (req) => {
+    const userId = await requireAuth(req);
+    const q = alternativesQuery.parse(req.query);
+    return findSafeAlternatives(db, userId, q);
   });
 
   app.get("/api/cart", async (req) => cartView(db, await requireAuth(req)));

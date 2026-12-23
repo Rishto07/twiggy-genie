@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { apiFetch, apiStream } from "@/lib/api";
+import { ConstraintProofChips, type ConstraintProof } from "@/components/constraint-proof";
 
 interface ChatMessage { role: string; content: string }
 interface ConversationSummary { id: string; title: string; checkoutState: string }
@@ -15,11 +16,13 @@ interface CartView {
   eta: { etaMinutes: number } | null;
   items: CartItem[];
   pricing: { subtotalPaise: number; deliveryFeePaise: number; taxPaise: number; totalPaise: number };
+  constraintProof?: ConstraintProof;
 }
 interface PreviewState {
   items: { dishId: string; name: string; quantity: number; unitPricePaise: number; lineTotalPaise: number }[];
   pricing: { totalPaise: number };
   eta?: { etaMinutes: number };
+  constraintProof?: ConstraintProof;
   delivery?: { type?: string; city?: string; line1?: string };
   requiresHighValueConfirmation?: boolean;
   highValueConfirmed?: boolean;
@@ -403,6 +406,7 @@ export default function GeniePage() {
               ))}
             </ul>
             <p><strong>Total payable: {inr(preview.pricing.totalPaise)}</strong>{preview.eta ? ` · ETA about ${preview.eta.etaMinutes} min` : ""}</p>
+            <ConstraintProofChips proof={preview.constraintProof} />
             <p className="muted">Safety checks passed. {preview.expiresAt ? `Preview expires ${new Date(preview.expiresAt).toLocaleTimeString("en-IN")}.` : ""}</p>
             {awaiting ? (
               hvPending ? (
@@ -473,6 +477,7 @@ export default function GeniePage() {
             </ul>
             <p>Subtotal {inr(cart.pricing.subtotalPaise)} · Delivery {inr(cart.pricing.deliveryFeePaise)} · Tax {inr(cart.pricing.taxPaise)}</p>
             <p><strong>Total {inr(cart.pricing.totalPaise)}</strong></p>
+            <ConstraintProofChips proof={cart.constraintProof} />
             {cart.budget ? (
               <p className="muted">
                 {cart.budget.effectiveBudgetPaise !== null

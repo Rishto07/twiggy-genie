@@ -12,6 +12,7 @@ import { addresses, authTokens, orders, profiles, restaurants, userAllergens, us
 import { hashPassword, hashToken, issueToken, verifyPassword } from "./auth.js";
 import { assertCookieCsrf, clearSessionCookie, resolveIdentity, setSessionCookie } from "./auth-context.js";
 import { CommerceError } from "./commerce/errors.js";
+import { databaseStatus } from "./bootstrap.js";
 import { registerCommerceRoutes } from "./commerce/routes.js";
 import { registerMcpRoute } from "./mcp/routes.js";
 import { registerGenieRoutes } from "./genie/routes.js";
@@ -84,7 +85,9 @@ export interface BuildAppOptions {
 }
 
 export async function buildApp(db: Db, opts: BuildAppOptions = {}): Promise<FastifyInstance> {
-  const app = Fastify({ logger: process.env.NODE_ENV === "test" ? false : { level: "warn" } });
+  const app = Fastify({
+    logger: process.env.NODE_ENV === "test" ? false : { level: process.env.LOG_LEVEL ?? "warn" },
+  });
   const allowedOrigins = (process.env.CORS_ORIGINS ?? "http://127.0.0.1:3000,http://localhost:3000")
     .split(",")
     .map((s) => s.trim())
@@ -131,12 +134,27 @@ export async function buildApp(db: Db, opts: BuildAppOptions = {}): Promise<Fast
   }
 
   app.get("/api/health", async (_req, reply) => {
-    try {
-      await db.execute(sql`select 1`);
-      return { status: "ok", db: "up", timestamp: new Date().toISOString() };
-    } catch {
-      return reply.status(503).send({ status: "degraded", db: "down", timestamp: new Date().toISOString() });
+    // Four distinguishable states: process alive (any response), db reachable,
+    // db initialised (official dataset present), application ready (both).
+    const status = await databaseStatus(db);
+    const timestamp = new Date().toISOString();
+    if (status.db === "down") {
+      return reply.status(503).send({ status: "degraded", db: "down", initialized: false, ready: false, timestamp });
     }
+    if (!status.initialized) {
+      return reply
+        .status(503)
+        .send({ status: "initializing", db: "up", initialized: false, ready: false, restaurants: 0, dishes: 0, timestamp });
+    }
+    return {
+      status: "ok",
+      db: "up",
+      initialized: true,
+      ready: true,
+      restaurants: status.restaurants,
+      dishes: status.dishes,
+      timestamp,
+    };
   });
 
   app.post("/api/auth/register", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (req, reply) => {

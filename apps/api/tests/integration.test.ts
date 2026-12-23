@@ -44,10 +44,24 @@ const register = (email = "a@example.com") =>
   app.inject({ method: "POST", url: "/api/auth/register", payload: { email, password: "password123", displayName: "A" } });
 
 describe("health", () => {
-  it("reports db up", async () => {
+  it("reports db up but not ready when the dataset is absent", async () => {
+    // beforeEach truncated all tables → process alive, db reachable, not initialised.
+    const res = await app.inject({ method: "GET", url: "/api/health" });
+    expect(res.statusCode).toBe(503);
+    expect(res.json()).toMatchObject({ status: "initializing", db: "up", initialized: false, ready: false });
+  });
+  it("reports ready once the dataset is present", async () => {
+    await ingestDataset(db, {
+      restaurants: [
+        { id: "R001", name: "Health Fixture", city: "Pune", cuisine: "Indian", description: "d", lat: 18.5, lng: 73.8, rating: 4.0, open_hours: "10:00-23:00", is_open: true, price_band: 2 },
+      ],
+      dishes: [
+        { id: "D0001", restaurant_id: "R001", name: "Health Dosa", veg_type: "veg", jain_friendly: true, spice_level: 1, allergens: [], price: 120, prep_minutes: 10, rating: 4.0 },
+      ],
+    });
     const res = await app.inject({ method: "GET", url: "/api/health" });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toMatchObject({ status: "ok", db: "up" });
+    expect(res.json()).toMatchObject({ status: "ok", db: "up", initialized: true, ready: true, restaurants: 1, dishes: 1 });
   });
 });
 

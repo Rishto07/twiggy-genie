@@ -19,16 +19,29 @@ Then in Inspector CLI: `search_restaurants` (`city=Pune max_price=300`) → `get
 - Peanut-allergic user, peanut dish `D0005` → `ALLERGEN_RESTRICTION`.
 - `place_order` with a made-up confirmation → `INVALID_CONFIRMATION`.
 - Reusing a placed confirmation → `CONFIRMATION_CONSUMED`.
+- Closed-restaurant dish: `add_to_cart dish_id=<closed>` → `RESTAURANT_CLOSED` **with
+  `details.alternatives`** — ranked safe substitutes and explicit trade-off deltas (ATLAS explorer).
+- `GET /api/alternatives?dishId=<closed dish>` → the same explorer over REST.
+
+## 2b. Constraint proof in 10 seconds
+After any `add_to_cart`/`view_cart`, read `constraintProof` in the response (or the chips on
+`$WEB/cart`): every section is green/red/amber (`known_compatible` / `known_incompatible` / `unknown`).
+Try a soy-allergic profile against a dish with unrecorded allergen metadata — the allergens section is
+**amber/unknown**, never green, and the add is refused with `UNKNOWN_ALLERGEN_METADATA`.
 
 ## 3. Browser
 1. `$WEB/register` → account → auto-opens Genie.
 2. Profile: set city, diet, allergens, budget, address.
 3. Genie: "Something spicy vegetarian under ₹300." → streamed reply, tool trace, recommendations.
-4. Add a dish, "make it two", "order it" → preview card → **Confirm order**.
+4. Add a dish, "make it two", "order it" → proof chips on the preview card → **Confirm order**.
+   Ask-vs-act: with **two** dishes in the cart, "make it two" asks *which item* (no guessing); with one
+   it just acts — watch the tool trace show zero model calls for the deterministic rows.
 5. Orders → track: status stream updates live (simulated); try cancelling before PREPARING.
 6. Hinglish: "₹300 ke andar kuch spicy veg order karo", "moongfali nahi honi chahiye", "do kar do",
    "haan, order confirm karo".
 7. Cart page, external MCP mutation, then back to Genie: the stale preview is invalidated visibly.
+8. ATLAS: search with `sort=atlas` (Inspector or `$WEB`) and note each result's `atlas.why` — the
+   ranking explains itself.
 
 ## 4. What is simulated
 Delivery status and the payment step. No driver GPS, no payment collection, no invented fees.
