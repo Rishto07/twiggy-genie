@@ -172,7 +172,16 @@ export default function HomePage() {
           {/* Editorial Indian Food Photography + Illustrative Why this fits */}
           <aside className="hero-photo-card" aria-label="Illustrative example of food matching">
             <div className="hero-photo-wrap">
-              <img src={HERO_MEDIA.src} alt={HERO_MEDIA.alt} />
+              <img
+                src={HERO_MEDIA.src}
+                srcSet={HERO_MEDIA.srcSet}
+                sizes={HERO_MEDIA.sizes}
+                width={HERO_MEDIA.width}
+                height={HERO_MEDIA.height}
+                fetchPriority="high"
+                decoding="async"
+                alt={HERO_MEDIA.alt}
+              />
               <span className="hero-photo-caption">{HERO_MEDIA.label} · Not a real dish photo</span>
             </div>
             <div className="hero-photo-body">

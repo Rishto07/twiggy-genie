@@ -337,7 +337,14 @@ export default function RestaurantsPage() {
               return (
                 <article key={r.id} className="discovery-card">
                   <div className="discovery-banner">
-                    <img src={media.src} alt={media.alt} />
+                    <img
+                      src={media.src}
+                      width={media.width}
+                      height={media.height}
+                      loading="lazy"
+                      decoding="async"
+                      alt={media.alt}
+                    />
                     <div className="discovery-banner-scrim">
                       <div className="discovery-banner-top">
                         <span className={r.available ? "badge badge-safe" : "badge badge-danger"}>

@@ -144,7 +144,14 @@ export default function MenuPage() {
 
       <header className="menu-hero">
         <div className="menu-hero-media">
-          <img src={media.src} alt={media.alt} />
+          <img
+            src={media.src}
+            width={media.width}
+            height={media.height}
+            fetchPriority="high"
+            decoding="async"
+            alt={media.alt}
+          />
           <div className="menu-hero-overlay">
             <div>
               <h1>{menu.restaurant.name}</h1>
