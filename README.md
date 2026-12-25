@@ -31,6 +31,15 @@ MCP tools (future): `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`
 - Docker + Docker Compose (for local PostgreSQL — already used by another project on 5432? Twiggy uses **5433**)
 - Git
 
+## Live deployment URLs
+
+- **Web app:** https://twiggy-web.onrender.com/
+- **Commerce API:** https://twiggy-api-nk06.onrender.com/
+- **MCP endpoint (Streamable HTTP):** https://twiggy-api-nk06.onrender.com/mcp
+- **Eval token endpoint:** `POST https://twiggy-api-nk06.onrender.com/api/eval/token`
+
+> Note: Render free-tier web services sleep when idle (first request may take ~20–35 s). Production database migrations and dataset ingestion must be applied via Render Shell or authorized `DATABASE_URL` before `/api/eval/token` and `/mcp` return data.
+
 ## Quick start
 
 ```bash
@@ -235,8 +244,8 @@ limitations, and what still requires human verification. No human reviews are fa
 
 ## Known limitations
 
-- No LLM agent yet (Phase 04); MCP clients requiring OAuth authorization flows are not supported (bearer-token contract only, as specified).
+- MCP clients requiring OAuth authorization flows are not supported (bearer-token contract only, as specified).
 - Dataset files are not redistributed; judges must download the official zip to re-run ingestion.
-- `pnpm build` (packages → API → Next.js) passed repeatedly in Phase 02 (~30s); CI still runs the steps separately for clarity.
-- Web tokens are kept in `localStorage` for this hackathon-phase shell (acceptable for bearer-token demo, revisit before production).
+- Browser authentication uses an httpOnly `tg_session` cookie (no tokens in `localStorage`) with `X-TG-Request` CSRF defense; cross-site production deployments default to `SameSite=None; Secure`.
+- Live-LLM evaluation under methodology v2 requires a funded provider key with higher TPM than Groq's free tier; the Phase 05 v1 run is honestly re-scored in `evals/baseline-v2-rescored.json`.
 - CORS is restricted to `CORS_ORIGINS` (default: local web origins); set it for your deployment origin.

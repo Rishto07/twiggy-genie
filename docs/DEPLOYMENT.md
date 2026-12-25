@@ -59,9 +59,10 @@ managed Postgres. The API must listen on `HOST=0.0.0.0` behind HTTPS termination
 
 ## Production configuration notes
 
-- `COOKIE_SECURE=true` in production (cookies are already `HttpOnly` + `SameSite=Lax`; mutations require
-  the `X-TG-Request` header).
+- **Same-origin API proxy (recommended):** Set `API_INTERNAL_URL=https://<api-service>.onrender.com` on `twiggy-web` and leave `NEXT_PUBLIC_API_URL` unset. Next.js rewrites `/api/:path*` → `${API_INTERNAL_URL}/api/:path*`, making `tg_session` a first-party cookie that works even when third-party cookies are blocked (Incognito, Safari ITP, Firefox ETP). The public `https://<api-service>.onrender.com/mcp` bearer-token endpoint remains directly accessible.
+- `COOKIE_SECURE=true` in production. For direct cross-site calls without the proxy (`twiggy-web.onrender.com` → `twiggy-api-nk06.onrender.com`), `apps/api/src/auth-context.ts` defaults to `SameSite=None; Secure` when `COOKIE_SECURE=true` or `NODE_ENV=production` (override with `COOKIE_SAMESITE=Lax` when using the same-origin proxy). Mutations continue to require the `X-TG-Request: 1` CSRF header.
 - `CORS_ORIGINS` must be the exact web origin; MCP/bearer clients are unaffected.
+- `MCP_BASE_URL` should be set to the public API HTTPS origin (fallback now honors `x-forwarded-proto`).
 - Keep `GENIE_ENCRYPTION_KEY` stable: pending confirmations are AES-256-GCM encrypted at rest (5-minute TTL).
 - The order simulator is timestamp-derived from the database, so restarts are safe.
 

@@ -41,6 +41,8 @@ services:
     dockerfilePath: ./Dockerfile.web
     plan: free
     envVars:
+      - key: API_INTERNAL_URL
+        sync: false
       - key: NEXT_PUBLIC_API_URL
         sync: false
 databases:

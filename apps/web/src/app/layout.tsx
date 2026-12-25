@@ -1,33 +1,32 @@
-import type { Metadata } from "next";
-import Link from "next/link";
+import type { Metadata, Viewport } from "next";
+import { SiteHeader } from "@/components/SiteHeader";
+import { SiteFooter } from "@/components/SiteFooter";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Twiggy Genie — order food in your own words",
-  description: "Twiggy Genie lets you order food using natural language, with deterministic dietary and allergen safety enforced by the backend.",
+  title: "Twiggy Genie — Order food in your own words",
+  description:
+    "AI-native food concierge with deterministic dietary, allergen, budget, and confirmation safety enforced by the backend over Streamable HTTP MCP.",
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  themeColor: "#faf5ec",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
       <body>
-        <header className="topbar">
-          <Link href="/" className="brand" aria-label="Twiggy Genie home">
-            <span className="brand-mark" aria-hidden="true">T</span> Twiggy&nbsp;Genie
-          </Link>
-          <nav aria-label="Primary">
-            <Link href="/genie">Genie</Link>
-            <Link href="/restaurants">Restaurants</Link>
-            <Link href="/cart">Cart</Link>
-            <Link href="/orders">Orders</Link>
-            <Link href="/profile">Profile</Link>
-            <Link href="/login">Log in</Link>
-          </nav>
-        </header>
-        <main>{children}</main>
-        <footer>
-          <p>Phase 01 foundation — accounts, profiles and addresses. Conversational ordering arrives in later phases.</p>
-        </footer>
+        <a href="#main-content" className="skip-link">
+          Skip to content
+        </a>
+        <SiteHeader />
+        <main id="main-content" className="app-main">
+          {children}
+        </main>
+        <SiteFooter />
       </body>
     </html>
   );

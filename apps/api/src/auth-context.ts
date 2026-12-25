@@ -56,8 +56,12 @@ export function assertCookieCsrf(req: FastifyRequest, via: "header" | "cookie"):
 }
 
 function buildCookie(value: string, maxAge: number): string {
-  const parts = [`${SESSION_COOKIE}=${value}`, "HttpOnly", "Path=/", "SameSite=Lax", `Max-Age=${maxAge}`];
-  if (process.env.COOKIE_SECURE === "true" || process.env.NODE_ENV === "production") parts.push("Secure");
+  const secure = process.env.COOKIE_SECURE === "true" || process.env.NODE_ENV === "production";
+  // Cross-site frontends (e.g. twiggy-web.onrender.com → twiggy-api.onrender.com)
+  // require SameSite=None; Secure so fetch/EventSource send the session cookie.
+  const sameSite = process.env.COOKIE_SAMESITE ?? (secure ? "None" : "Lax");
+  const parts = [`${SESSION_COOKIE}=${value}`, "HttpOnly", "Path=/", `SameSite=${sameSite}`, `Max-Age=${maxAge}`];
+  if (secure) parts.push("Secure");
   return parts.join("; ");
 }
 

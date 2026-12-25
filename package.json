@@ -13,7 +13,7 @@
     "lint": "eslint . --max-warnings=0",
     "typecheck": "pnpm build:packages && pnpm --filter @tg/api typecheck && pnpm --filter @tg/web typecheck && pnpm --filter @tg/domain typecheck && pnpm --filter @tg/contracts typecheck && pnpm --filter @tg/database typecheck && pnpm --filter @tg/config typecheck",
     "test": "pnpm build:packages && vitest run",
-    "test:domain": "vitest run packages/domain",
+    "test:domain": "vitest run tests/domain.test.ts",
     "test:e2e": "playwright test",
     "test:mcp": "vitest run apps/api/tests/mcp.test.ts apps/api/tests/mcp-hidden-sim.test.ts",
     "eval:genie": "tsx scripts/eval/genie-eval.ts",

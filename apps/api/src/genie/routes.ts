@@ -53,8 +53,10 @@ export function registerGenieRoutes(app: FastifyInstance, db: Db, opts: GenieRou
   function mcpBaseUrl(req: FastifyRequest): string {
     if (opts.mcpBaseUrl) return opts.mcpBaseUrl;
     if (process.env.MCP_BASE_URL) return process.env.MCP_BASE_URL;
+    const protoHeader = req.headers["x-forwarded-proto"];
+    const proto = (Array.isArray(protoHeader) ? protoHeader[0] : protoHeader)?.split(",")[0]?.trim() || "http";
     const host = req.headers.host ?? "127.0.0.1:4000";
-    return `http://${host}`;
+    return `${proto}://${host}`;
   }
 
   app.post("/api/conversations", async (req, reply) => {
