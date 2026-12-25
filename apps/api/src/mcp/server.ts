@@ -70,7 +70,14 @@ const restaurantSchema = z
 const cartViewSchema = z
   .object({
     cart: z
-      .object({ id: z.string(), restaurantId: z.string().nullable(), version: z.number(), status: z.string() })
+      .object({
+        id: z.string(),
+        restaurantId: z.string().nullable(),
+        version: z.number(),
+        status: z.string(),
+        budgetCeilingPaise: z.number().nullable().optional(),
+      })
+      .passthrough()
       .nullable(),
     restaurant: restaurantSchema.nullable(),
     eta: etaSchema.nullable(),
