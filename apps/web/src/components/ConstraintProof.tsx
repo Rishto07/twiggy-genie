@@ -17,11 +17,12 @@ interface ConstraintProofProps {
 }
 
 /**
- * Signature Trust Component: displays authoritative backend validation facts
- * (never model-invented claims). Always pairs status color with icon + text
- * for WCAG 2.2 AA accessibility.
+ * Signature Trust Component ("Why this fits"): displays authoritative backend
+ * validation facts (never model-invented claims). Always pairs status color
+ * with icon + text for WCAG 2.2 AA accessibility and distinguishes unknown
+ * metadata from verified safety.
  */
-export function ConstraintProof({ title = "Constraint proof", rows, compact = false }: ConstraintProofProps) {
+export function ConstraintProof({ title = "Why this fits", rows, compact = false }: ConstraintProofProps) {
   const hasFail = rows.some((r) => r.status === "fail");
   const hasWarn = rows.some((r) => r.status === "warn");
   const summaryLabel = hasFail ? "Blocked" : hasWarn ? "Needs review" : "Verified";

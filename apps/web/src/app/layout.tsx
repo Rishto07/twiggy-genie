@@ -1,18 +1,19 @@
 import type { Metadata, Viewport } from "next";
 import { SiteHeader } from "@/components/SiteHeader";
 import { SiteFooter } from "@/components/SiteFooter";
+import { MobileTabBar } from "@/components/MobileTabBar";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Twiggy Genie — Order food in your own words",
+  title: "Twiggy Genie — Verdant Market",
   description:
-    "AI-native food concierge with deterministic dietary, allergen, budget, and confirmation safety enforced by the backend over Streamable HTTP MCP.",
+    "Contemporary Indian food concierge with deterministic dietary, allergen, budget, and confirmation safety enforced by the backend over Streamable HTTP MCP.",
 };
 
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: "#faf5ec",
+  themeColor: "#133827",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
@@ -27,6 +28,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           {children}
         </main>
         <SiteFooter />
+        <MobileTabBar />
       </body>
     </html>
   );

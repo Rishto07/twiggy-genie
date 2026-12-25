@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { apiFetch, apiStream } from "@/lib/api";
 import { ConstraintProof, DietBadge, type ProofRow } from "@/components/ConstraintProof";
+import { OverlayPortal } from "@/components/OverlayPortal";
 import {
   AlertTriangleIcon,
   BagIcon,
@@ -86,6 +87,19 @@ interface TraceEntry {
   durationMs?: number;
   errorCode?: string;
 }
+interface ProfileSummary {
+  diet?: string;
+  allergens?: string[];
+  defaultBudgetPaise?: number | null;
+  city?: string | null;
+}
+
+const DIET_LABELS: Record<string, string> = {
+  veg: "Veg",
+  jain: "Jain",
+  eggetarian: "Egg",
+  nonveg: "Non-veg",
+};
 
 const inr = (paise: number) => `₹${(paise / 100).toLocaleString("en-IN")}`;
 
@@ -155,6 +169,7 @@ function GenieWorkspace() {
   const [trace, setTrace] = useState<TraceEntry[]>([]);
   const [cards, setCards] = useState<DishCard[]>([]);
   const [cart, setCart] = useState<CartView | null>(null);
+  const [profile, setProfile] = useState<ProfileSummary | null>(null);
   const [preview, setPreview] = useState<PreviewState | null>(null);
   const [checkoutState, setCheckoutState] = useState<string>("IDLE");
   const [input, setInput] = useState(initialQuery);
@@ -261,6 +276,11 @@ function GenieWorkspace() {
   useEffect(() => {
     void (async () => {
       const list = await loadConversations();
+      apiFetch<{ profile?: ProfileSummary }>("/api/profile")
+        .then((res) => {
+          if (res.profile) setProfile(res.profile);
+        })
+        .catch(() => null);
       const first = list[0];
       if (first && !initialQuery) await openConversation(first.id);
       else await refreshCart();
@@ -641,13 +661,13 @@ function GenieWorkspace() {
     return (
       <div style={{ display: "grid", gap: "0.7rem" }}>
         <button type="button" className="btn-full" onClick={() => void newConversation()}>
-          <PlusIcon size={16} /> New conversation
+          <PlusIcon size={16} /> New chat
         </button>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.4rem" }}>
-          <span className="xs muted" style={{ fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.04em" }}>
+          <span className="xs muted" style={{ fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em" }}>
             History
           </span>
-          <span className={badge.cls}>{badge.label}</span>
+          <span className="xs muted tabular">{conversations.length}</span>
         </div>
         {conversations.length === 0 ? (
           <p className="xs muted">No conversations yet.</p>
@@ -690,8 +710,33 @@ function GenieWorkspace() {
   }
 
   return (
-    <div style={{ paddingBottom: cartItemCount > 0 ? "5rem" : 0 }}>
-      {/* Mobile / Tablet compact top bar */}
+    <div className="genie-page-wrap" style={{ paddingBottom: cartItemCount > 0 ? "5.25rem" : 0 }}>
+      {/* Active Safety Profile Strip (Phase 01 Defect #8 fix) */}
+      <div className="genie-profile-strip" role="region" aria-label="Active safety rules">
+        <div className="genie-profile-pills">
+          <ShieldCheckIcon size={15} />
+          <span>Active rules:</span>
+          {profile?.diet ? (
+            <span className="profile-pill">{DIET_LABELS[profile.diet] ?? profile.diet}</span>
+          ) : (
+            <span className="profile-pill">Profile diet</span>
+          )}
+          {profile?.allergens?.length ? (
+            <span className="profile-pill profile-pill-warn">No {profile.allergens.join(", ")}</span>
+          ) : null}
+          {profile?.defaultBudgetPaise ? (
+            <span className="profile-pill tabular">
+              ₹{Math.round(profile.defaultBudgetPaise / 100).toLocaleString("en-IN")} ceiling
+            </span>
+          ) : null}
+          {profile?.city ? <span className="profile-pill">{profile.city}</span> : null}
+        </div>
+        <Link href="/profile" className="xs" style={{ fontWeight: 700 }}>
+          Edit profile →
+        </Link>
+      </div>
+
+      {/* Mobile / Tablet compact action bar (no duplicate READY badge) */}
       <div className="genie-mobile-bar">
         <button
           type="button"
@@ -700,13 +745,12 @@ function GenieWorkspace() {
         >
           <MenuIcon size={16} /> Chats ({conversations.length})
         </button>
-        <span className={badge.cls}>{badge.label}</span>
         <button
           type="button"
           className="btn-secondary btn-sm mobile-cart-trigger"
           onClick={() => setCartSheetOpen(true)}
         >
-          <BagIcon size={16} /> Cart {cartItemCount > 0 ? `(${cartItemCount})` : ""}
+          <BagIcon size={16} /> Draft cart {cartItemCount > 0 ? `(${cartItemCount})` : ""}
         </button>
       </div>
 
@@ -718,18 +762,19 @@ function GenieWorkspace() {
 
         {/* Main Chat Workspace */}
         <section className="genie-main-card" aria-label="Genie conversation">
-          <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "flex-start", gap: "0.5rem" }}>
-            <div>
-              <h1 style={{ fontSize: "clamp(1.5rem, 3vw, 2rem)", display: "inline-flex", alignItems: "center", gap: "0.45rem" }}>
-                <SparklesIcon size={22} style={{ color: "var(--accent)" }} /> Genie
+          <div style={{ display: "grid", gap: "0.3rem" }}>
+            <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: "0.5rem" }}>
+              <h1 style={{ fontSize: "clamp(1.45rem, 2.8vw, 1.95rem)", display: "inline-flex", alignItems: "center", gap: "0.45rem" }}>
+                <SparklesIcon size={21} style={{ color: "var(--brand)" }} /> Genie
               </h1>
-              <p className="muted small" style={{ marginTop: "0.25rem" }}>
-                Natural-language ordering backed by real MCP tools and deterministic safety checks.
-              </p>
+              {/* Single authoritative workspace state badge (Phase 01 Defect #1 fix) */}
+              <span className={badge.cls} role="status" aria-live="polite">
+                <ShieldCheckIcon size={13} /> {badge.label}
+              </span>
             </div>
-            <span className="badge badge-safe">
-              <ShieldCheckIcon size={13} /> Safety active
-            </span>
+            <p className="muted small">
+              Tell me what you feel like eating. I check menus, prices, and allergies before you confirm.
+            </p>
           </div>
 
           {error ? (
@@ -776,7 +821,7 @@ function GenieWorkspace() {
             {messages.map((m, i) => (
               <div key={i} className={`msg ${m.role === "user" ? "msg-user" : "msg-assistant"}`}>
                 <span className="msg-role">{m.role === "user" ? "You" : "Genie"}</span>
-                {m.content}
+                <div className="msg-body">{m.content}</div>
               </div>
             ))}
 
@@ -897,7 +942,7 @@ function GenieWorkspace() {
                 ))}
               </ul>
 
-              <ConstraintProof title="Preview constraint proof" rows={previewProofRows} />
+              <ConstraintProof title="Why this fits" rows={previewProofRows} />
 
               <div style={{ display: "flex", flexWrap: "wrap", gap: "0.6rem", alignItems: "center" }}>
                 {awaiting ? (
@@ -917,7 +962,7 @@ function GenieWorkspace() {
             </section>
           ) : null}
 
-          {/* Composer */}
+          {/* Unclipped Wrapping Composer (Phase 01 Defect #2 fix) */}
           <form
             className="composer-box"
             onSubmit={(e) => {
@@ -929,18 +974,26 @@ function GenieWorkspace() {
               <label htmlFor="genie-input" className="sr-only">
                 Message Genie
               </label>
-              <input
+              <textarea
                 id="genie-input"
+                className="composer-textarea"
+                rows={2}
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder="Ask for dinner, swap an item, or say “₹300 ke andar spicy veg”…"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    void send(input);
+                  }
+                }}
+                placeholder="Ask to swap a dish, change quantity, or add a rule…"
               />
               {busy ? (
                 <button type="button" className="btn-secondary" onClick={() => abortRef.current?.abort()}>
                   Stop
                 </button>
               ) : (
-                <button type="submit" disabled={!input.trim()} aria-label="Send message">
+                <button type="submit" className="btn-mango" disabled={!input.trim()} aria-label="Send message">
                   <SendIcon size={16} /> Send
                 </button>
               )}
@@ -986,65 +1039,50 @@ function GenieWorkspace() {
         </aside>
       </div>
 
-      {/* Mobile Conversation Drawer */}
-      {historyOpen ? (
-        <div
-          className="drawer-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Conversation history"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setHistoryOpen(false);
-          }}
-        >
-          <div className="drawer-panel">
-            <div className="drawer-header">
-              <h2 style={{ fontSize: "1.15rem", display: "inline-flex", alignItems: "center", gap: "0.4rem" }}>
-                <MessageSquareIcon size={18} /> Conversations
-              </h2>
-              <button
-                type="button"
-                className="btn-ghost btn-icon"
-                aria-label="Close conversations"
-                onClick={() => setHistoryOpen(false)}
-              >
-                <XIcon size={20} />
-              </button>
-            </div>
-            {renderHistoryList()}
-          </div>
+      {/* Mobile Conversation Drawer (Portal-backed) */}
+      <OverlayPortal
+        open={historyOpen}
+        onClose={() => setHistoryOpen(false)}
+        ariaLabel="Conversation history"
+        variant="drawer"
+      >
+        <div className="drawer-header">
+          <h2 style={{ fontSize: "1.15rem", display: "inline-flex", alignItems: "center", gap: "0.4rem" }}>
+            <MessageSquareIcon size={18} /> Conversations
+          </h2>
+          <button
+            type="button"
+            className="btn-ghost btn-icon"
+            aria-label="Close conversations"
+            onClick={() => setHistoryOpen(false)}
+          >
+            <XIcon size={20} />
+          </button>
         </div>
-      ) : null}
+        {renderHistoryList()}
+      </OverlayPortal>
 
-      {/* Mobile Cart Bottom Sheet */}
-      {cartSheetOpen ? (
-        <div
-          className="sheet-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Live cart"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setCartSheetOpen(false);
-          }}
-        >
-          <div className="sheet-panel">
-            <div className="sheet-handle" aria-hidden="true" />
-            <div style={{ display: "flex", justifyContent: "flex-end" }}>
-              <button
-                type="button"
-                className="btn-ghost btn-icon"
-                aria-label="Close cart"
-                onClick={() => setCartSheetOpen(false)}
-              >
-                <XIcon size={20} />
-              </button>
-            </div>
-            {renderCartContents()}
-          </div>
+      {/* Mobile Cart Bottom Sheet (Portal-backed) */}
+      <OverlayPortal
+        open={cartSheetOpen}
+        onClose={() => setCartSheetOpen(false)}
+        ariaLabel="Live cart"
+        variant="sheet"
+      >
+        <div style={{ display: "flex", justifyContent: "flex-end" }}>
+          <button
+            type="button"
+            className="btn-ghost btn-icon"
+            aria-label="Close cart"
+            onClick={() => setCartSheetOpen(false)}
+          >
+            <XIcon size={20} />
+          </button>
         </div>
-      ) : null}
+        {renderCartContents()}
+      </OverlayPortal>
 
-      {/* Sticky Reachable Cart Bar (Mobile / Tablet) */}
+      {/* Sticky Reachable Cart Bar (Mobile / Tablet, sits cleanly above MobileTabBar) */}
       {cart && cartItemCount > 0 ? (
         <div className="genie-sticky-cart-cta" role="region" aria-label="Cart summary">
           <div>
@@ -1053,8 +1091,8 @@ function GenieWorkspace() {
             </div>
             {cart.restaurant ? <div className="xs" style={{ color: "var(--ink-inverse-muted)" }}>{cart.restaurant.name}</div> : null}
           </div>
-          <button type="button" className="btn-sm" onClick={() => setCartSheetOpen(true)}>
-            View cart
+          <button type="button" className="btn-mango btn-sm" onClick={() => setCartSheetOpen(true)}>
+            Review →
           </button>
         </div>
       ) : null}

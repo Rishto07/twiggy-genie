@@ -304,7 +304,7 @@ export default function CartPage() {
               </div>
 
               <ConstraintProof
-                title="Authoritative preview proof"
+                title="Why this fits"
                 rows={[
                   { label: "Safety checks", detail: "Diet, allergens & availability passed", status: "pass" },
                   {
@@ -341,18 +341,26 @@ export default function CartPage() {
                 </div>
               ) : null}
 
-              <div style={{ display: "flex", flexWrap: "wrap", gap: "0.6rem" }}>
-                <button
-                  type="button"
-                  className="btn-lg"
-                  disabled={busy || (preview.requiresHighValueConfirmation && !preview.highValueConfirmed)}
-                  onClick={() => void doPlace()}
-                >
-                  {busy ? "Placing order…" : `Place order · ${inr(preview.pricing.totalPaise)}`}
-                </button>
-                <button type="button" className="btn-secondary btn-lg" disabled={busy} onClick={() => setPreview(null)}>
-                  Back to cart
-                </button>
+              <div className="checkout-sticky-bar" role="region" aria-label="Order confirmation action">
+                <div>
+                  <div className="xs muted">Total payable</div>
+                  <strong className="tabular" style={{ fontSize: "1.1rem", color: "var(--brand)" }}>
+                    {inr(preview.pricing.totalPaise)}
+                  </strong>
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "0.55rem" }}>
+                  <button type="button" className="btn-secondary" disabled={busy} onClick={() => setPreview(null)}>
+                    Back to cart
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-lg"
+                    disabled={busy || (preview.requiresHighValueConfirmation && !preview.highValueConfirmed)}
+                    onClick={() => void doPlace()}
+                  >
+                    {busy ? "Placing order…" : `Confirm & place · ${inr(preview.pricing.totalPaise)}`}
+                  </button>
+                </div>
               </div>
             </section>
           ) : null}
