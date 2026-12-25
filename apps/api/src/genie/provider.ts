@@ -11,12 +11,19 @@ export interface LlmToolCall {
   id: string;
   name: string;
   args: Record<string, unknown>;
+  /** Provider-specific metadata (e.g. Gemini extra_content.google.thought_signature). Server-internal only — never sent to browser. */
+  extra_content?: Record<string, unknown>;
 }
 
 export interface LlmMessage {
   role: "system" | "user" | "assistant" | "tool";
   content?: string | null;
-  tool_calls?: { id: string; type: "function"; function: { name: string; arguments: string } }[];
+  tool_calls?: {
+    id: string;
+    type: "function";
+    function: { name: string; arguments: string };
+    extra_content?: Record<string, unknown>;
+  }[];
   tool_call_id?: string;
   name?: string;
 }
@@ -75,9 +82,30 @@ const PROVIDER_DEFAULTS: Record<string, { baseUrl: string; model: string; keyEnv
 };
 
 interface StreamChunk {
-  choices?: { delta?: { content?: string | null; tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[] } }[];
+  choices?: {
+    delta?: {
+      content?: string | null;
+      tool_calls?: {
+        index?: number;
+        id?: string;
+        function?: { name?: string; arguments?: string };
+        extra_content?: Record<string, unknown>;
+      }[];
+    };
+  }[];
   usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
   error?: { message?: string; code?: string | number };
+}
+
+/** Sanitize provider HTTP error bodies for server-side logs (never sent to browsers). */
+export function sanitizeProviderErrorBody(text: string): string {
+  return text
+    .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, "$1[REDACTED]")
+    .replace(/(AIza|gsk_|sk-)[A-Za-z0-9_-]+/g, "$1[REDACTED]")
+    .replace(/(api[_-]?key|token|secret)=([^\s&'"]+)/gi, "$1=[REDACTED]")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 300);
 }
 
 export class OpenAiCompatibleProvider implements LlmProvider {
@@ -101,10 +129,12 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     });
     if (!res.ok || !res.body) {
       const text = await res.text().catch(() => "");
+      const sanitized = sanitizeProviderErrorBody(text);
+      console.warn(`[llm:${this.name}] HTTP ${res.status}${sanitized ? ` — ${sanitized}` : ""}`);
       const retryAfter = Number(res.headers.get("retry-after") ?? 0);
       const err = new LlmProviderError(res.status, `LLM provider returned ${res.status}`);
       (err as LlmProviderError & { retryAfterMs?: number }).retryAfterMs = Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter * 1000, 60000) : 0;
-      (err as LlmProviderError & { bodySnippet?: string }).bodySnippet = text.slice(0, 200);
+      (err as LlmProviderError & { bodySnippet?: string }).bodySnippet = sanitized.slice(0, 200);
       throw err;
     }
     return this.consumeStream(res.body, req.onTextDelta);
@@ -115,7 +145,10 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     const decoder = new TextDecoder();
     let buffer = "";
     let content = "";
-    const toolMap = new Map<number, { id: string; name: string; argsText: string }>();
+    const toolMap = new Map<
+      number,
+      { id: string; name: string; argsText: string; extra_content?: Record<string, unknown> }
+    >();
     let usage: LlmUsage | undefined;
     const handleChunk = (chunk: StreamChunk) => {
       if (chunk.error) throw new LlmProviderError(502, "LLM provider stream error");
@@ -130,6 +163,11 @@ export class OpenAiCompatibleProvider implements LlmProvider {
         if (tc.id) existing.id = tc.id;
         if (tc.function?.name) existing.name = tc.function.name;
         if (tc.function?.arguments) existing.argsText += tc.function.arguments;
+        if (tc.extra_content !== undefined) {
+          existing.extra_content = existing.extra_content
+            ? { ...existing.extra_content, ...tc.extra_content }
+            : tc.extra_content;
+        }
         toolMap.set(idx, existing);
       }
       if (chunk.usage) {
@@ -168,7 +206,12 @@ export class OpenAiCompatibleProvider implements LlmProvider {
         } catch {
           args = {};
         }
-        return { id: t.id || `call_${i}`, name: t.name, args };
+        return {
+          id: t.id || `call_${i}`,
+          name: t.name,
+          args,
+          ...(t.extra_content !== undefined ? { extra_content: t.extra_content } : {}),
+        };
       })
       .filter((t) => t.name.length > 0);
     return { content, toolCalls, usage };
@@ -201,7 +244,13 @@ export class OpenAiCompatibleProvider implements LlmProvider {
         if (!retryable || attempt === this.maxRetries || req.signal.aborted) break;
         const backoff = Math.min(2000 * 2 ** attempt, 30000);
         const wait = Math.max((error as { retryAfterMs?: number }).retryAfterMs ?? 0, backoff) + Math.floor(Math.random() * 500);
-        await new Promise((r) => setTimeout(r, wait));
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, wait);
+          req.signal.addEventListener("abort", () => {
+            clearTimeout(timer);
+            resolve();
+          }, { once: true });
+        });
       }
     }
     throw lastError instanceof Error ? lastError : new LlmProviderError(502, "LLM provider failed");

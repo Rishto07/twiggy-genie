@@ -713,6 +713,7 @@ export async function runAgentTurn(
           id: tc.id,
           type: "function" as const,
           function: { name: tc.name, arguments: JSON.stringify(tc.args) },
+          ...(tc.extra_content !== undefined ? { extra_content: tc.extra_content } : {}),
         })),
       });
 
