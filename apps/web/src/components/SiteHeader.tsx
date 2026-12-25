@@ -1,15 +1,15 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { apiFetch } from "@/lib/api";
 import { BagIcon, MenuIcon, XIcon } from "./Icons";
-import { OverlayPortal } from "./OverlayPortal";
+import { PortalOverlay } from "./PortalOverlay";
 
 const NAV_ITEMS = [
-  { href: "/restaurants", label: "Market" },
   { href: "/genie", label: "Genie" },
+  { href: "/restaurants", label: "Restaurants" },
   { href: "/cart", label: "Cart" },
   { href: "/orders", label: "Orders" },
   { href: "/profile", label: "Profile" },
@@ -21,6 +21,9 @@ export function SiteHeader() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [cartCount, setCartCount] = useState(0);
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
 
   useEffect(() => {
     setMenuOpen(false);
@@ -102,8 +105,8 @@ export function SiteHeader() {
               <Link href="/login" className="btn btn-ghost btn-sm">
                 Log in
               </Link>
-              <Link href="/genie" className="btn btn-sm">
-                Start ordering
+              <Link href="/register" className="btn btn-sm">
+                Get started
               </Link>
             </>
           )}
@@ -139,12 +142,15 @@ export function SiteHeader() {
         </div>
       </div>
 
-      <OverlayPortal
+      <PortalOverlay
         open={menuOpen}
-        onClose={() => setMenuOpen(false)}
+        onClose={closeMenu}
         ariaLabel="Navigation menu"
-        variant="drawer"
-        id="mobile-nav-drawer"
+        backdropClassName="drawer-backdrop"
+        panelClassName="drawer-panel"
+        panelId="mobile-nav-drawer"
+        closeAtMedia="(min-width: 860px)"
+        initialFocusRef={closeButtonRef}
       >
         <div className="drawer-header">
           <span className="brand" style={{ fontSize: "1.1rem" }}>
@@ -154,9 +160,10 @@ export function SiteHeader() {
             Twiggy Genie
           </span>
           <button
+            ref={closeButtonRef}
             type="button"
             className="btn-ghost btn-icon"
-            onClick={() => setMenuOpen(false)}
+            onClick={closeMenu}
             aria-label="Close navigation menu"
           >
             <XIcon size={20} />
@@ -164,7 +171,7 @@ export function SiteHeader() {
         </div>
 
         <nav className="drawer-nav" aria-label="Mobile navigation">
-          <Link href="/" className="nav-link" aria-current={pathname === "/" ? "page" : undefined}>
+          <Link href="/" className="nav-link" aria-current={pathname === "/" ? "page" : undefined} onClick={closeMenu}>
             Home
           </Link>
           {NAV_ITEMS.map((item) => {
@@ -175,6 +182,7 @@ export function SiteHeader() {
                 href={item.href}
                 className="nav-link"
                 aria-current={isActive ? "page" : undefined}
+                onClick={closeMenu}
               >
                 {item.label}
                 {item.href === "/cart" && cartCount > 0 ? (
@@ -187,7 +195,7 @@ export function SiteHeader() {
           })}
         </nav>
 
-        <div style={{ marginTop: "auto", paddingTop: "1rem", borderTop: "1px solid var(--line)", display: "grid", gap: "0.5rem" }}>
+        <div className="drawer-footer">
           {userEmail ? (
             <>
               <p className="muted small" style={{ overflowWrap: "anywhere" }}>
@@ -199,16 +207,16 @@ export function SiteHeader() {
             </>
           ) : (
             <>
-              <Link href="/register" className="btn btn-full">
+              <Link href="/register" className="btn btn-full" onClick={closeMenu}>
                 Create account
               </Link>
-              <Link href="/login" className="btn btn-secondary btn-full">
+              <Link href="/login" className="btn btn-secondary btn-full" onClick={closeMenu}>
                 Log in
               </Link>
             </>
           )}
         </div>
-      </OverlayPortal>
+      </PortalOverlay>
     </header>
   );
 }

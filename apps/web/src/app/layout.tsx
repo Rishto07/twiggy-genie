@@ -5,14 +5,15 @@ import { MobileTabBar } from "@/components/MobileTabBar";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Twiggy Genie — Verdant Market",
+  title: "Twiggy Genie — Order food in your own words",
   description:
-    "Contemporary Indian food concierge with deterministic dietary, allergen, budget, and confirmation safety enforced by the backend over Streamable HTTP MCP.",
+    "Personal Indian food concierge with deterministic dietary, allergen, budget, and confirmation safety enforced by the backend over Streamable HTTP MCP.",
 };
 
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
+  viewportFit: "cover",
   themeColor: "#133827",
 };
 
