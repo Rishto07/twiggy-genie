@@ -1,7 +1,8 @@
-// Default to same-origin relative URLs so Next.js rewrites proxy /api/* cleanly
-// as first-party cookies (works even when third-party cookies are blocked in
-// Incognito/Safari/Firefox). Set NEXT_PUBLIC_API_URL only for direct cross-origin calls.
-export const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL ?? "").replace(/\/$/, "");
+// Always use same-origin relative URLs in the browser so Next.js rewrites proxy
+// /api/* cleanly as first-party cookies (works even when third-party cookies are
+// blocked in Incognito/Safari/Firefox, and even if NEXT_PUBLIC_API_URL is set on
+// the server for the rewrite destination).
+export const API_BASE_URL = "";
 
 /**
  * Browser auth is the httpOnly tg_session cookie (set by /api/auth/login and
