@@ -5,8 +5,8 @@ test.describe("responsive & keyboard basics", () => {
     await page.goto("/register");
     await page.getByLabel(/Email/).fill(`a11y-${Date.now()}@example.com`);
     await page.getByLabel(/Password/).fill("password123");
-    await page.getByRole("button", { name: "Register" }).click();
-    await page.waitForURL(/\/genie/);
+    await page.getByRole("button", { name: "Create account" }).click();
+    await page.waitForURL(/\/profile|\/genie/);
   });
 
   test("mobile viewport has no horizontal overflow on genie/cart/menu pages", async ({ page }) => {
@@ -25,7 +25,8 @@ test.describe("responsive & keyboard basics", () => {
     await page.keyboard.type("nobody@example.com");
     await page.keyboard.press("Tab");
     await page.keyboard.type("password123");
-    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab"); // Show password toggle
+    await page.keyboard.press("Tab"); // Log in submit button
     const submit = page.getByRole("button", { name: "Log in" });
     await expect(submit).toBeFocused();
     await page.keyboard.press("Enter");
@@ -44,6 +45,6 @@ test.describe("responsive & keyboard basics", () => {
   test("genie controls have accessible names", async ({ page }) => {
     await page.goto("/genie");
     await expect(page.getByLabel("Message Genie")).toBeVisible();
-    await expect(page.getByRole("button", { name: "+ New conversation" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "New chat" })).toBeVisible();
   });
 });
