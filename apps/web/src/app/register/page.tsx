@@ -122,7 +122,7 @@ export default function RegisterPage() {
             </div>
           ) : null}
 
-          <button type="submit" className="btn-full btn-lg" disabled={busy}>
+          <button type="submit" className="btn-mango btn-full btn-lg" disabled={busy}>
             {busy ? "Creating account…" : "Create account"}
           </button>
         </form>

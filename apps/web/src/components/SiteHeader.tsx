@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { apiFetch } from "@/lib/api";
-import { BagIcon, MenuIcon, SparklesIcon, XIcon } from "./Icons";
+import { BagIcon, MenuIcon, XIcon } from "./Icons";
 import { PortalOverlay } from "./PortalOverlay";
 
 const NAV_ITEMS = [
@@ -22,6 +22,8 @@ export function SiteHeader() {
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [cartCount, setCartCount] = useState(0);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
 
   useEffect(() => {
     setMenuOpen(false);
@@ -50,8 +52,6 @@ export function SiteHeader() {
     };
   }, [pathname]);
 
-  const closeMenu = () => setMenuOpen(false);
-
   async function handleLogout() {
     try {
       await apiFetch("/api/auth/logout", { method: "POST" });
@@ -69,7 +69,7 @@ export function SiteHeader() {
       <div className="site-header-inner">
         <Link href="/" className="brand" aria-label="Twiggy Genie home">
           <span className="brand-mark" aria-hidden="true">
-            <SparklesIcon size={18} />
+            T
           </span>
           <span>Twiggy Genie</span>
         </Link>
@@ -113,7 +113,12 @@ export function SiteHeader() {
         </div>
 
         <div className="nav-mobile-controls">
-          <Link href="/cart" className="btn btn-ghost btn-icon" aria-label={`Cart${cartCount > 0 ? `, ${cartCount} items` : ""}`} style={{ position: "relative" }}>
+          <Link
+            href="/cart"
+            className="btn btn-ghost btn-icon"
+            aria-label={`Cart${cartCount > 0 ? `, ${cartCount} items` : ""}`}
+            style={{ position: "relative" }}
+          >
             <BagIcon size={20} />
             {cartCount > 0 ? (
               <span
@@ -149,8 +154,8 @@ export function SiteHeader() {
       >
         <div className="drawer-header">
           <span className="brand" style={{ fontSize: "1.1rem" }}>
-            <span className="brand-mark" style={{ width: 28, height: 28 }}>
-              <SparklesIcon size={15} />
+            <span className="brand-mark" style={{ width: 28, height: 28, fontSize: "0.85rem" }}>
+              T
             </span>
             Twiggy Genie
           </span>
@@ -166,12 +171,7 @@ export function SiteHeader() {
         </div>
 
         <nav className="drawer-nav" aria-label="Mobile navigation">
-          <Link
-            href="/"
-            className="nav-link"
-            aria-current={pathname === "/" ? "page" : undefined}
-            onClick={closeMenu}
-          >
+          <Link href="/" className="nav-link" aria-current={pathname === "/" ? "page" : undefined} onClick={closeMenu}>
             Home
           </Link>
           {NAV_ITEMS.map((item) => {
@@ -195,7 +195,7 @@ export function SiteHeader() {
           })}
         </nav>
 
-        <div style={{ marginTop: "auto", paddingTop: "1rem", borderTop: "1px solid var(--line)", display: "grid", gap: "0.5rem", flexShrink: 0 }}>
+        <div className="drawer-footer">
           {userEmail ? (
             <>
               <p className="muted small" style={{ overflowWrap: "anywhere" }}>

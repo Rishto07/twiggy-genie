@@ -3,14 +3,14 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { apiFetch } from "@/lib/api";
+import { getCuisineMedia } from "@/lib/cuisineMedia";
 import { DietBadge } from "@/components/ConstraintProof";
+import { EmptyState, ErrorBanner, SkeletonCard, Toast } from "@/components/UiPrimitives";
 import {
-  AlertTriangleIcon,
-  CheckCircleIcon,
   ClockIcon,
-  FlameIcon,
   PlusIcon,
   SearchIcon,
+  ShieldCheckIcon,
   SlidersIcon,
   StarIcon,
 } from "@/components/Icons";
@@ -40,6 +40,12 @@ interface RestaurantResult {
   eta?: { distanceKm: number | null; distanceSource: string };
   dishes: Dish[];
 }
+interface ProfileSummary {
+  diet?: string | null;
+  allergens?: string[];
+  budget?: number | null;
+  city?: string | null;
+}
 
 const EMPTY_FILTERS = {
   q: "",
@@ -53,15 +59,39 @@ const EMPTY_FILTERS = {
   includeUnavailable: false,
 };
 
+const QUICK_CHIPS = [
+  { label: "Open now", patch: { includeUnavailable: false, sort: "" } },
+  { label: "Under ₹300", patch: { maxPriceRupees: "300" } },
+  { label: "Jain-friendly", patch: { diet: "jain" } },
+  { label: "Fastest ETA", patch: { sort: "eta" } },
+  { label: "South Indian", patch: { cuisine: "South Indian" } },
+  { label: "North Indian", patch: { cuisine: "North Indian" } },
+  { label: "Biryani", patch: { cuisine: "Biryani" } },
+];
+
+const DIET_LABELS: Record<string, string> = {
+  veg: "Veg",
+  jain: "Jain",
+  eggetarian: "Egg",
+  nonveg: "Non-veg",
+};
+
 const inr = (paise: number) => `₹${(paise / 100).toLocaleString("en-IN")}`;
 
 export default function RestaurantsPage() {
   const [results, setResults] = useState<RestaurantResult[]>([]);
+  const [profile, setProfile] = useState<ProfileSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [filters, setFilters] = useState(EMPTY_FILTERS);
+
+  useEffect(() => {
+    apiFetch<{ profile?: ProfileSummary | null }>("/api/auth/me")
+      .then((me) => setProfile(me.profile ?? null))
+      .catch(() => null);
+  }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -109,12 +139,12 @@ export default function RestaurantsPage() {
   const activeFilterCount = Object.entries(filters).filter(([k, v]) => k !== "q" && Boolean(v)).length;
 
   return (
-    <div style={{ display: "grid", gap: "1.25rem" }}>
+    <div style={{ display: "grid", gap: "1.15rem" }}>
       <div className="page-header-row" style={{ marginBottom: 0 }}>
         <div>
-          <h1>Restaurants</h1>
-          <p className="muted small" style={{ marginTop: "0.3rem" }}>
-            Your saved diet and allergen exclusions apply automatically — stricter filters only, never looser.
+          <h1>Explore kitchens</h1>
+          <p className="muted small" style={{ marginTop: "0.25rem" }}>
+            Cuisine imagery is illustrative. Prices, availability, and safety checks come straight from each kitchen&apos;s menu.
           </p>
         </div>
         <button
@@ -123,14 +153,33 @@ export default function RestaurantsPage() {
           aria-expanded={filtersOpen}
           onClick={() => setFiltersOpen((v) => !v)}
         >
-          <SlidersIcon size={16} /> Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
+          <SlidersIcon size={16} /> More filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
         </button>
       </div>
 
-      {/* Search + Collapsible Filters */}
+      {/* Persistent Active Safety Rules Bar */}
+      {profile ? (
+        <div className="genie-profile-strip" role="region" aria-label="Active safety filters">
+          <div className="genie-profile-pills">
+            <ShieldCheckIcon size={15} />
+            <span>Filtering automatically for:</span>
+            {profile.diet ? <span className="profile-pill">{DIET_LABELS[profile.diet] ?? profile.diet}</span> : null}
+            {profile.allergens?.length ? (
+              <span className="profile-pill profile-pill-warn">No {profile.allergens.join(", ")}</span>
+            ) : null}
+            {profile.budget ? <span className="profile-pill tabular">₹{profile.budget} budget</span> : null}
+            {profile.city ? <span className="profile-pill">{profile.city}</span> : null}
+          </div>
+          <Link href="/profile" className="xs" style={{ fontWeight: 700 }}>
+            Edit →
+          </Link>
+        </div>
+      ) : null}
+
+      {/* Search + Quick Cuisine & Filter Chips */}
       <form
         className="card"
-        style={{ display: "grid", gap: "1rem" }}
+        style={{ display: "grid", gap: "0.9rem" }}
         onSubmit={(e) => {
           e.preventDefault();
           void load();
@@ -146,7 +195,7 @@ export default function RestaurantsPage() {
               type="search"
               value={filters.q}
               onChange={set("q")}
-              placeholder="Search dishes or restaurants (paneer, biryani, dosa…)"
+              placeholder="Search dishes, kitchens, or cuisines (dosa, paneer, biryani…)"
             />
           </div>
           <button type="submit" disabled={loading}>
@@ -159,6 +208,38 @@ export default function RestaurantsPage() {
           ) : null}
         </div>
 
+        <div className="cuisine-chip-bar" role="group" aria-label="Quick filters">
+          {QUICK_CHIPS.map((chip) => {
+            const isActive =
+              (chip.patch.cuisine && filters.cuisine === chip.patch.cuisine) ||
+              (chip.patch.diet && filters.diet === chip.patch.diet) ||
+              (chip.patch.maxPriceRupees && filters.maxPriceRupees === chip.patch.maxPriceRupees) ||
+              (chip.patch.sort && filters.sort === chip.patch.sort);
+            return (
+              <button
+                key={chip.label}
+                type="button"
+                className={`chip${isActive ? " active" : ""}`}
+                aria-pressed={Boolean(isActive)}
+                onClick={() =>
+                  setFilters((prev) =>
+                    chip.label === "Open now"
+                      ? { ...EMPTY_FILTERS, q: prev.q }
+                      : {
+                          ...prev,
+                          ...(isActive
+                            ? Object.fromEntries(Object.keys(chip.patch).map((k) => [k, ""]))
+                            : chip.patch),
+                        },
+                  )
+                }
+              >
+                {chip.label}
+              </button>
+            );
+          })}
+        </div>
+
         {filtersOpen ? (
           <div className="grid-filters" style={{ paddingTop: "0.85rem", borderTop: "1px solid var(--line)" }}>
             <div className="field">
@@ -166,7 +247,7 @@ export default function RestaurantsPage() {
               <input id="f-cuisine" value={filters.cuisine} onChange={set("cuisine")} placeholder="Biryani, South Indian…" />
             </div>
             <div className="field">
-              <label htmlFor="f-diet">Extra diet filter</label>
+              <label htmlFor="f-diet">Stricter diet</label>
               <select id="f-diet" value={filters.diet} onChange={set("diet")}>
                 <option value="">My profile diet</option>
                 <option value="veg">Vegetarian</option>
@@ -194,7 +275,7 @@ export default function RestaurantsPage() {
             <div className="field">
               <label htmlFor="f-sort">Sort by</label>
               <select id="f-sort" value={filters.sort} onChange={set("sort")}>
-                <option value="">Default</option>
+                <option value="">Recommended</option>
                 <option value="rating">Top rated</option>
                 <option value="eta">Fastest delivery</option>
                 <option value="priceAsc">Price: low to high</option>
@@ -203,136 +284,135 @@ export default function RestaurantsPage() {
             </div>
             <label className="checkbox-row" style={{ alignSelf: "end" }}>
               <input type="checkbox" checked={filters.includeUnavailable} onChange={set("includeUnavailable")} />
-              <span>Show closed restaurants</span>
+              <span>Show closed kitchens</span>
             </label>
           </div>
         ) : null}
       </form>
 
-      {error ? (
-        <div className="alert alert-error" role="alert">
-          <AlertTriangleIcon size={18} style={{ flexShrink: 0, marginTop: 2 }} />
-          <div className="alert-body">{error}</div>
-        </div>
-      ) : null}
-
+      {error ? <ErrorBanner message={error} onRetry={() => void load()} /> : null}
       {notice ? (
-        <div className="alert alert-success" role="status">
-          <CheckCircleIcon size={18} style={{ flexShrink: 0, marginTop: 2 }} />
-          <div className="alert-body">
-            {notice}{" "}
-            <Link href="/cart" style={{ fontWeight: 700, color: "inherit" }}>View cart →</Link>
-          </div>
-        </div>
+        <Toast
+          kind="success"
+          message={notice}
+          action={
+            <Link href="/cart" className="btn btn-sm">
+              View cart →
+            </Link>
+          }
+          onDismiss={() => setNotice(null)}
+        />
       ) : null}
 
       {loading ? (
-        <div className="grid-auto">
-          {[1, 2, 3, 4].map((n) => (
-            <div key={n} className="skeleton" style={{ height: 220, borderRadius: "var(--r-md)" }} />
+        <div className="discovery-grid">
+          {[1, 2, 3, 4, 5, 6].map((n) => (
+            <SkeletonCard key={n} height={310} />
           ))}
         </div>
       ) : null}
 
       {!loading && results.length === 0 ? (
-        <div className="empty-state">
-          <span className="empty-icon">
-            <SearchIcon size={22} />
-          </span>
-          <h2>No matching restaurants</h2>
-          <p className="muted small">
-            Try relaxing your price, spice, or ETA filters — your dietary and allergen protections remain active.
-          </p>
-          <button type="button" className="btn-secondary" onClick={() => setFilters(EMPTY_FILTERS)}>
-            Reset filters
-          </button>
-        </div>
+        <EmptyState
+          icon={<SearchIcon size={22} />}
+          title="No matching kitchens"
+          description="Try loosening price, spice, or ETA filters. Your dietary and allergen protections remain strictly active."
+          actions={
+            <button type="button" className="btn-secondary" onClick={() => setFilters(EMPTY_FILTERS)}>
+              Reset filters
+            </button>
+          }
+        />
       ) : null}
 
       {!loading && results.length > 0 ? (
-        <div style={{ display: "grid", gap: "1rem" }}>
-          {results.map((r) => (
-            <article key={r.id} className="card card-interactive" style={{ display: "grid", gap: "1rem" }}>
-              <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "flex-start", gap: "0.75rem" }}>
-                <div style={{ display: "grid", gap: "0.25rem", minWidth: 0 }}>
-                  <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "0.5rem" }}>
-                    <h2 style={{ fontSize: "1.35rem" }}>{r.name}</h2>
-                    {!r.available ? <span className="badge badge-danger">Closed</span> : <span className="badge badge-safe">Open</span>}
-                  </div>
-                  <p className="small muted" style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem", alignItems: "center" }}>
-                    <span>{r.cuisine}</span>
-                    <span>· {r.city}</span>
-                    <span style={{ display: "inline-flex", alignItems: "center", gap: "0.2rem", fontWeight: 650, color: "var(--ink)" }}>
-                      <StarIcon size={13} /> {r.rating}
-                    </span>
-                    {r.etaMinutes !== undefined ? (
-                      <span style={{ display: "inline-flex", alignItems: "center", gap: "0.2rem" }}>
-                        <ClockIcon size={13} /> {r.etaMinutes} min
-                        {r.eta?.distanceSource === "city_centroid" ? " (est.)" : ""}
-                      </span>
-                    ) : null}
-                  </p>
-                </div>
-                <Link href={`/restaurants/${r.id}`} className="btn btn-secondary btn-sm">
-                  Full menu →
-                </Link>
-              </div>
-
-              {r.dishes.length > 0 ? (
-                <ul className="clean" style={{ display: "grid", gap: "0.6rem" }}>
-                  {r.dishes.map((d) => (
-                    <li
-                      key={d.id}
-                      style={{
-                        display: "flex",
-                        flexWrap: "wrap",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: "0.65rem",
-                        padding: "0.7rem 0.85rem",
-                        border: "1px solid var(--line)",
-                        borderRadius: "var(--r-sm)",
-                        background: "var(--bg)",
-                      }}
-                    >
-                      <div style={{ display: "grid", gap: "0.25rem", minWidth: 0, flex: "1 1 200px" }}>
-                        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "0.5rem" }}>
-                          <DietBadge vegType={d.vegType} jainFriendly={d.jainFriendly} />
-                          <strong className="small" style={{ overflowWrap: "anywhere" }}>{d.name}</strong>
-                          <span className="small tabular" style={{ fontWeight: 700 }}>{inr(d.pricePaise)}</span>
-                        </div>
-                        <div className="xs muted" style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem", alignItems: "center" }}>
-                          <span style={{ display: "inline-flex", alignItems: "center", gap: "0.2rem" }}>
-                            <FlameIcon size={11} /> Spice {d.spiceLevel}/5
-                          </span>
-                          <span>· {d.prepMinutes} min prep</span>
-                          <span>
-                            ·{" "}
-                            {d.allergyInfoUnknown
-                              ? "Allergens unknown"
-                              : d.allergens.length
-                                ? `Allergens: ${d.allergens.join(", ")}`
-                                : "No listed allergens"}
-                          </span>
-                        </div>
-                      </div>
-
-                      {d.suitable && r.available ? (
-                        <button type="button" className="btn-soft btn-sm" onClick={() => void addToCart(d)}>
-                          <PlusIcon size={14} /> Add
-                        </button>
-                      ) : (
-                        <span className="badge badge-danger">
-                          {!r.available ? "Unavailable" : d.rejectionReasons?.[0]?.message ?? "Incompatible"}
+        <>
+          <p className="xs muted" role="status">
+            Showing {results.length} {results.length === 1 ? "kitchen" : "kitchens"}
+          </p>
+          <div className="discovery-grid">
+            {results.map((r) => {
+              const media = getCuisineMedia(r.cuisine);
+              const previewDishes = r.dishes.slice(0, 2);
+              return (
+                <article key={r.id} className="discovery-card">
+                  <div className="discovery-banner">
+                    <img
+                      src={media.src}
+                      width={media.width}
+                      height={media.height}
+                      loading="lazy"
+                      decoding="async"
+                      alt={media.alt}
+                    />
+                    <div className="discovery-banner-scrim">
+                      <div className="discovery-banner-top">
+                        <span className={r.available ? "badge badge-safe" : "badge badge-danger"}>
+                          {r.available ? "Open" : "Closed"}
                         </span>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-            </article>
-          ))}
-        </div>
+                        <span
+                          className="xs"
+                          style={{ background: "rgba(19,34,26,0.65)", padding: "0.2rem 0.5rem", borderRadius: 999 }}
+                        >
+                          ★ {r.rating}
+                        </span>
+                      </div>
+                      <div className="discovery-banner-bottom">
+                        <span>{r.cuisine}</span>
+                        {r.etaMinutes !== undefined ? (
+                          <span style={{ display: "inline-flex", alignItems: "center", gap: "0.22rem" }}>
+                            <ClockIcon size={12} /> {r.etaMinutes} min
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="discovery-body">
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "0.5rem" }}>
+                      <div style={{ minWidth: 0 }}>
+                        <h2 style={{ fontSize: "1.22rem", overflowWrap: "anywhere" }}>{r.name}</h2>
+                        <p className="xs muted" style={{ marginTop: "0.15rem", display: "flex", alignItems: "center", gap: "0.35rem" }}>
+                          <span>{r.city}</span>
+                          <span>·</span>
+                          <span style={{ display: "inline-flex", alignItems: "center", gap: "0.18rem" }}>
+                            <StarIcon size={11} /> {r.rating}
+                          </span>
+                        </p>
+                      </div>
+                      <Link href={`/restaurants/${r.id}`} className="btn btn-secondary btn-sm">
+                        Menu →
+                      </Link>
+                    </div>
+
+                    {previewDishes.length > 0 ? (
+                      <div className="discovery-dishes">
+                        {previewDishes.map((d) => (
+                          <div key={d.id} className="discovery-dish-row">
+                            <div style={{ minWidth: 0, display: "grid", gap: "0.12rem" }}>
+                              <div style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
+                                <DietBadge vegType={d.vegType} jainFriendly={d.jainFriendly} />
+                                <strong className="xs" style={{ overflowWrap: "anywhere" }}>{d.name}</strong>
+                              </div>
+                              <span className="xs muted tabular">{inr(d.pricePaise)} · Spice {d.spiceLevel}/5</span>
+                            </div>
+                            {d.suitable && r.available ? (
+                              <button type="button" className="btn-soft btn-sm" onClick={() => void addToCart(d)}>
+                                <PlusIcon size={13} /> Add
+                              </button>
+                            ) : (
+                              <span className="badge badge-danger">Blocked</span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </>
       ) : null}
     </div>
   );

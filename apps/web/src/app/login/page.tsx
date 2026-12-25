@@ -85,7 +85,7 @@ export default function LoginPage() {
             </div>
           ) : null}
 
-          <button type="submit" className="btn-full btn-lg" disabled={busy}>
+          <button type="submit" className="btn-mango btn-full btn-lg" disabled={busy}>
             {busy ? "Signing in…" : "Log in"}
           </button>
         </form>
