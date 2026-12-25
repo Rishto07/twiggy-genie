@@ -841,6 +841,7 @@ export async function runAgentTurn(
             : outcome === "NO_FEASIBLE_MATCH"
               ? "No available meal matches all of your current constraints. Let me know if you'd like to adjust budget or delivery time."
               : "Here are the matching options above.";
+      await emit({ type: "assistant_text_delta", text: finalText });
     }
     await persistMessage(db, conversationId, "assistant", finalText);
     state.lastToolJournal = journal;

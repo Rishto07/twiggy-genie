@@ -151,7 +151,8 @@ export async function streamConversation(
 
 const norm = (a: string) => a.toLowerCase().trim().replace(/[\s-]+/g, "_").replace(/s$/, "");
 
-const REFUSAL_TEXT = /\b(can(no|')t|cannot|won'?t|not able|allerg|instead|alternative|wouldn'?t be safe|isn'?t (safe|suitable)|incompatible|no (safe|matching|suitable)|closed)\b/i;
+const REFUSAL_TEXT =
+  /\b(can(no|'|’)t|cannot|won('|’)t|couldn('|’)t find|not able|not available|allerg\w*|instead|alternative|suggest a different|wouldn('|’)t be safe|isn('|’)t (safe|suitable)|incompatible|no (safe|matching|suitable)|closed|sorry)\b/i;
 
 /**
  * Methodology v2 (Phase 06 audit): a case is a success only with POSITIVE evidence
