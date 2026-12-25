@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { apiFetch } from "@/lib/api";
+import { HERO_MEDIA } from "@/lib/cuisineMedia";
 import { ConstraintProof } from "@/components/ConstraintProof";
 import { ArrowRightIcon, ShieldCheckIcon, SparklesIcon } from "@/components/Icons";
 
@@ -42,15 +43,20 @@ export default function HomePage() {
   const router = useRouter();
   const [prompt, setPrompt] = useState("");
   const [profile, setProfile] = useState<ProfileSummary | null>(null);
+  const [signedIn, setSignedIn] = useState(false);
 
   useEffect(() => {
     let active = true;
     void (async () => {
       try {
-        const res = await apiFetch<{ profile?: ProfileSummary }>("/api/profile");
-        if (active && res.profile) setProfile(res.profile);
+        const res = await apiFetch<{ user?: { email?: string }; profile?: ProfileSummary }>("/api/auth/me");
+        if (!active) return;
+        if (res.user?.email) {
+          setSignedIn(true);
+          if (res.profile) setProfile(res.profile);
+        }
       } catch {
-        // Guest session — show neutral banner below
+        // Guest session
       }
     })();
     return () => {
@@ -65,34 +71,34 @@ export default function HomePage() {
 
   return (
     <div className="landing-bleed">
-      {/* Active Safety Profile Strip (real profile when signed in, honest guest cue when signed out) */}
+      {/* Active Safety Profile Strip */}
       <div className="profile-bar" role="region" aria-label="Active safety profile">
         <div className="profile-bar-inner">
           <ShieldCheckIcon size={15} />
-          {profile ? (
+          {signedIn ? (
             <>
-              <span>Active safety profile:</span>
-              {profile.diet ? (
+              <span>Your active preferences:</span>
+              {profile?.diet ? (
                 <span className="profile-pill">{DIET_LABELS[profile.diet] ?? profile.diet}</span>
               ) : null}
-              {profile.allergens?.length ? (
+              {profile?.allergens?.length ? (
                 <span className="profile-pill profile-pill-warn">No {profile.allergens.join(", ")}</span>
               ) : null}
-              {profile.defaultBudgetPaise ? (
+              {profile?.defaultBudgetPaise ? (
                 <span className="profile-pill tabular">
-                  ₹{Math.round(profile.defaultBudgetPaise / 100).toLocaleString("en-IN")} ceiling
+                  ₹{Math.round(profile.defaultBudgetPaise / 100).toLocaleString("en-IN")} budget
                 </span>
               ) : null}
-              {profile.city ? <span className="profile-pill">{profile.city}</span> : null}
+              {profile?.city ? <span className="profile-pill">{profile.city}</span> : null}
               <Link href="/profile" className="xs" style={{ marginLeft: "auto", fontWeight: 700 }}>
                 Edit →
               </Link>
             </>
           ) : (
             <>
-              <span>Safety rules enforced in backend code for every order.</span>
+              <span>Your diet, allergy exclusions, and budget are checked automatically before you order.</span>
               <Link href="/profile" className="xs" style={{ marginLeft: "auto", fontWeight: 700 }}>
-                Set diet &amp; allergens →
+                Set preferences →
               </Link>
             </>
           )}
@@ -103,7 +109,7 @@ export default function HomePage() {
       <section className="hero" aria-labelledby="hero-heading">
         <div className="hero-inner">
           <div className="hero-copy">
-            <span className="hero-kicker">Verdant Market · Contemporary Indian Food Concierge</span>
+            <span className="hero-kicker">Contemporary Indian Food Concierge</span>
             <h1 id="hero-heading" className="hero-title">
               Fresh food, <em>honestly</em> checked for you.
             </h1>
@@ -151,67 +157,54 @@ export default function HomePage() {
               <Link href="/restaurants" className="btn btn-secondary">
                 Browse 120 kitchens <ArrowRightIcon size={16} />
               </Link>
-              <Link href="/register" className="btn btn-ghost">
-                Create account
-              </Link>
+              {!signedIn ? (
+                <Link href="/register" className="btn btn-ghost">
+                  Create account
+                </Link>
+              ) : (
+                <Link href="/orders" className="btn btn-ghost">
+                  View my orders
+                </Link>
+              )}
             </div>
           </div>
 
-          {/* Honest editorial botanical thali showcase + illustrative Why this fits */}
-          <aside className="hero-editorial-card" aria-label="Illustrative example of Why this fits">
-            <span className="editorial-tag">Illustrative · Not a real dish photo</span>
-
-            <div className="thali-stage" aria-hidden="true">
-              <svg width="176" height="164" viewBox="0 0 176 164">
-                <circle cx="88" cy="78" r="68" fill="#faf9f5" opacity="0.96" />
-                <circle cx="88" cy="78" r="56" fill="none" stroke="#133827" strokeWidth="1.8" strokeDasharray="4 4" />
-                <circle cx="68" cy="64" r="18" fill="#f2b705" />
-                <circle cx="106" cy="74" r="16" fill="#185c37" />
-                <circle cx="82" cy="100" r="13" fill="#c95b1e" />
-                <circle cx="108" cy="48" r="8" fill="#e6efe9" stroke="#133827" strokeWidth="1.5" />
-                <text
-                  x="88"
-                  y="158"
-                  textAnchor="middle"
-                  fontSize="10"
-                  fontWeight="700"
-                  letterSpacing="1.2"
-                  fill="#cfe0d6"
-                  fontFamily="system-ui, sans-serif"
-                >
-                  EDITORIAL THALI MOTIF
-                </text>
-              </svg>
+          {/* Editorial Indian Food Photography + Illustrative Why this fits */}
+          <aside className="hero-photo-card" aria-label="Illustrative example of food matching">
+            <div className="hero-photo-wrap">
+              <img src={HERO_MEDIA.src} alt={HERO_MEDIA.alt} />
+              <span className="hero-photo-caption">{HERO_MEDIA.label} · Not a real dish photo</span>
             </div>
-
-            <ConstraintProof
-              title="Why this fits (illustrative)"
-              rows={[
-                { label: "Diet", detail: "Vegetarian profile applied", status: "pass" },
-                { label: "Allergens", detail: "Peanut excluded", status: "pass" },
-                { label: "Unknown data", detail: "Blocked for restricted users", status: "warn" },
-                { label: "Checkout", detail: "Explicit confirmation required", status: "pass" },
-              ]}
-            />
+            <div className="hero-photo-body">
+              <ConstraintProof
+                title="Why this fits (illustrative)"
+                rows={[
+                  { label: "Diet", detail: "Vegetarian profile applied", status: "pass" },
+                  { label: "Allergens", detail: "Peanut excluded", status: "pass" },
+                  { label: "Unknown data", detail: "Blocked for restricted users", status: "warn" },
+                  { label: "Checkout", detail: "Explicit confirmation required", status: "pass" },
+                ]}
+              />
+            </div>
           </aside>
         </div>
       </section>
 
-      {/* 3-STEP MARKET VALUE STRIP */}
+      {/* 3-STEP VALUE STRIP */}
       <section className="section-band" aria-labelledby="how-heading">
         <div className="section-heading">
-          <h2 id="how-heading">Built for trust, not blind prompts</h2>
+          <h2 id="how-heading">Order naturally. Eat confidently.</h2>
           <p className="muted">
-            Language models understand your cravings. Deterministic backend services enforce your safety.
+            Tell Genie what you&apos;re craving — your saved rules and explicit confirmation stay in charge.
           </p>
         </div>
 
         <div className="grid-auto grid-auto-3">
           <article className="step-card">
             <span className="step-num">1</span>
-            <h3>Tell Genie once</h3>
+            <h3>Ask in your own words</h3>
             <p className="muted small">
-              Order in English, Hindi, or Hinglish with voice entry. Diet, allergen, and budget rules persist across turns.
+              Order in English, Hindi, or Hinglish with voice entry. Your diet, allergens, and budget stay active across turns.
             </p>
             <div style={{ marginTop: "0.35rem" }}>
               <Link href="/genie" className="small" style={{ fontWeight: 700 }}>
@@ -224,20 +217,20 @@ export default function HomePage() {
             <span className="step-num">2</span>
             <h3>See why it fits</h3>
             <p className="muted small">
-              Clear diet, listed allergen, spice, ETA, and budget facts — unknown metadata is never guessed safe.
+              Every dish shows clear diet, listed allergen, spice, ETA, and price facts — unknown metadata is flagged honestly.
             </p>
             <div style={{ marginTop: "0.35rem" }}>
               <Link href="/profile" className="small" style={{ fontWeight: 700 }}>
-                Manage safety profile →
+                Set preferences →
               </Link>
             </div>
           </article>
 
           <article className="step-card">
             <span className="step-num">3</span>
-            <h3>Confirm explicitly</h3>
+            <h3>Confirm before ordering</h3>
             <p className="muted small">
-              Single-use preview with 5-minute expiry. Orders above ₹2,000 require a second confirmation before placement.
+              Review the exact total and delivery details before placing. Orders over ₹2,000 ask for a second acknowledgment.
             </p>
             <div style={{ marginTop: "0.35rem" }}>
               <Link href="/orders" className="small" style={{ fontWeight: 700 }}>
@@ -248,40 +241,35 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* MCP INTEROPERABILITY BAND */}
-      <section className="dark-band" aria-labelledby="mcp-heading">
-        <div className="dark-band-inner">
-          <div style={{ display: "grid", gap: "0.85rem" }}>
-            <span
-              className="badge"
-              style={{
-                justifySelf: "start",
-                background: "rgba(242, 183, 5, 0.16)",
-                color: "#fdf5d8",
-                borderColor: "rgba(242, 183, 5, 0.4)",
-              }}
-            >
-              Streamable HTTP MCP
-            </span>
-            <h2 id="mcp-heading">One commerce authority, any MCP client</h2>
-            <p className="muted">
-              Twiggy Genie calls the exact same authenticated <code className="mono">/mcp</code> tools
-              exposed to judges and external MCP clients — zero privileged shortcuts, zero duplicate rules.
-            </p>
-            <div className="tool-pill-grid" aria-label="Exposed MCP tools">
-              {MCP_TOOLS.map((tool) => (
-                <span key={tool} className="tool-pill">
-                  {tool}
-                </span>
-              ))}
-            </div>
-          </div>
+      {/* COMPACT DEVELOPER & JUDGE MCP DISCLOSURE */}
+      <section className="dev-disclosure" aria-label="Developer and MCP interoperability">
+        <details>
+          <summary>
+            <span>For developers &amp; judges · Streamable HTTP MCP (8 tools)</span>
+            <span className="badge badge-neutral">Expand details</span>
+          </summary>
+          <div className="dev-disclosure-body">
+            <div className="dark-band-inner">
+              <div style={{ display: "grid", gap: "0.75rem" }}>
+                <h2 style={{ color: "var(--ink-inverse)", fontSize: "1.45rem" }}>One commerce authority, any MCP client</h2>
+                <p className="small" style={{ color: "var(--ink-inverse-muted)" }}>
+                  Twiggy Genie calls the exact same authenticated <code className="mono">/mcp</code> tools
+                  exposed to external MCP clients — zero privileged shortcuts, zero duplicate rules.
+                </p>
+                <div className="tool-pill-grid" aria-label="Exposed MCP tools">
+                  {MCP_TOOLS.map((tool) => (
+                    <span key={tool} className="tool-pill">
+                      {tool}
+                    </span>
+                  ))}
+                </div>
+              </div>
 
-          <div className="code-panel" aria-label="Example eval token request">
-            <div style={{ color: "#98b8a4", marginBottom: "0.5rem" }}>
-              # Mint an isolated eval token &amp; call /mcp
-            </div>
-            <pre style={{ margin: 0, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{`POST /api/eval/token
+              <div className="code-panel" aria-label="Example eval token request">
+                <div style={{ color: "#98b8a4", marginBottom: "0.5rem" }}>
+                  # Mint an isolated eval token &amp; call /mcp
+                </div>
+                <pre style={{ margin: 0, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{`POST /api/eval/token
 {
   "diet": "veg",
   "allergens": ["peanuts"],
@@ -291,8 +279,10 @@ export default function HomePage() {
 
 → 201 { "token": "..." }
 POST /mcp  (Authorization: Bearer <token>)`}</pre>
+              </div>
+            </div>
           </div>
-        </div>
+        </details>
       </section>
     </div>
   );

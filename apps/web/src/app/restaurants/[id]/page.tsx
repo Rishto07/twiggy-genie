@@ -4,10 +4,12 @@ import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { apiFetch } from "@/lib/api";
+import { getCuisineMedia } from "@/lib/cuisineMedia";
 import { ConstraintProof, DietBadge } from "@/components/ConstraintProof";
+import { EmptyState, ErrorBanner, SkeletonCard, Toast } from "@/components/UiPrimitives";
 import {
   AlertTriangleIcon,
-  CheckCircleIcon,
+  BagIcon,
   ClockIcon,
   FlameIcon,
   PlusIcon,
@@ -42,29 +44,46 @@ interface MenuResponse {
   };
   dishes: Dish[];
 }
+interface CartSummary {
+  items: { dishId: string; quantity: number }[];
+  pricing: { totalPaise: number };
+}
 
 const inr = (paise: number) => `₹${(paise / 100).toLocaleString("en-IN")}`;
 
 export default function MenuPage() {
   const params = useParams<{ id: string }>();
   const [menu, setMenu] = useState<MenuResponse | null>(null);
+  const [cart, setCart] = useState<CartSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [onlySuitable, setOnlySuitable] = useState(false);
+  const [category, setCategory] = useState<"all" | "suitable" | "veg" | "jain" | "mild">("all");
   const [search, setSearch] = useState("");
+
+  const refreshCart = useCallback(async () => {
+    try {
+      setCart(await apiFetch<CartSummary>("/api/cart"));
+    } catch {
+      setCart(null);
+    }
+  }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      setMenu(await apiFetch<MenuResponse>(`/api/restaurants/${params.id}/menu`));
+      const [menuData] = await Promise.all([
+        apiFetch<MenuResponse>(`/api/restaurants/${params.id}/menu`),
+        refreshCart(),
+      ]);
+      setMenu(menuData);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load menu");
     } finally {
       setLoading(false);
     }
-  }, [params.id]);
+  }, [params.id, refreshCart]);
 
   useEffect(() => {
     void load();
@@ -76,6 +95,7 @@ export default function MenuPage() {
     try {
       await apiFetch("/api/cart/items", { method: "POST", body: JSON.stringify({ dishId: dish.id, quantity: 1 }) });
       setNotice(`Added ${dish.name} to cart.`);
+      await refreshCart();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not add to cart");
     }
@@ -84,154 +104,227 @@ export default function MenuPage() {
   if (loading) {
     return (
       <div style={{ display: "grid", gap: "1rem" }}>
-        <div className="skeleton" style={{ height: 48, width: "50%" }} />
-        <div className="skeleton" style={{ height: 140 }} />
-        <div className="skeleton" style={{ height: 140 }} />
+        <SkeletonCard height={190} />
+        <div className="grid-auto">
+          <SkeletonCard height={150} />
+          <SkeletonCard height={150} />
+        </div>
       </div>
     );
   }
 
   if (!menu) {
     return (
-      <div className="empty-state" role="alert">
-        <span className="empty-icon" style={{ background: "var(--danger-soft)", color: "var(--danger)" }}>
-          <AlertTriangleIcon size={22} />
-        </span>
-        <h2>Menu unavailable</h2>
-        <p className="muted small">{error ?? "Could not load this restaurant menu."}</p>
-        <Link href="/restaurants" className="btn btn-secondary">← All restaurants</Link>
-      </div>
+      <EmptyState
+        icon={<AlertTriangleIcon size={22} />}
+        title="Menu unavailable"
+        description={error ?? "Could not load this restaurant menu."}
+        actions={<Link href="/restaurants" className="btn btn-secondary">← All kitchens</Link>}
+      />
     );
   }
 
+  const media = getCuisineMedia(menu.restaurant.cuisine);
+  const cartItemCount = cart?.items?.reduce((sum, i) => sum + i.quantity, 0) ?? 0;
+
   const visibleDishes = menu.dishes.filter((d) => {
-    if (onlySuitable && !d.suitable) return false;
+    if (category === "suitable" && !d.suitable) return false;
+    if (category === "veg" && d.vegType !== "veg") return false;
+    if (category === "jain" && !d.jainFriendly) return false;
+    if (category === "mild" && d.spiceLevel > 2) return false;
     if (search.trim() && !d.name.toLowerCase().includes(search.trim().toLowerCase())) return false;
     return true;
   });
 
   return (
-    <div style={{ display: "grid", gap: "1.25rem" }}>
+    <div style={{ display: "grid", gap: "1.15rem", paddingBottom: cartItemCount > 0 ? "4.5rem" : 0 }}>
       <p className="small">
-        <Link href="/restaurants">← All restaurants</Link>
+        <Link href="/restaurants">← All kitchens</Link>
       </p>
 
-      <header className="card" style={{ display: "grid", gap: "0.65rem" }}>
-        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "0.6rem" }}>
-          <h1>{menu.restaurant.name}</h1>
-          {menu.restaurant.available ? (
-            <span className="badge badge-safe">Open</span>
-          ) : (
-            <span className="badge badge-danger">Closed — not accepting orders</span>
-          )}
-        </div>
-        <p className="muted small" style={{ display: "flex", flexWrap: "wrap", gap: "0.65rem", alignItems: "center" }}>
-          <span>{menu.restaurant.cuisine}</span>
-          <span>· {menu.restaurant.city}</span>
-          <span style={{ display: "inline-flex", alignItems: "center", gap: "0.2rem", fontWeight: 650, color: "var(--ink)" }}>
-            <StarIcon size={14} /> {menu.restaurant.rating}
-          </span>
-          {menu.restaurant.etaMinutes !== undefined ? (
-            <span style={{ display: "inline-flex", alignItems: "center", gap: "0.2rem" }}>
-              <ClockIcon size={14} /> ETA ~{menu.restaurant.etaMinutes} min
+      <header className="menu-hero">
+        <div className="menu-hero-media">
+          <img src={media.src} alt={media.alt} />
+          <div className="menu-hero-overlay">
+            <div>
+              <h1>{menu.restaurant.name}</h1>
+              <p className="small" style={{ color: "rgba(255,255,255,0.9)", marginTop: "0.2rem" }}>
+                {menu.restaurant.cuisine} · {menu.restaurant.city}
+              </p>
+            </div>
+            <span className={menu.restaurant.available ? "badge badge-safe" : "badge badge-danger"}>
+              {menu.restaurant.available ? "Open" : "Closed"}
             </span>
-          ) : null}
-        </p>
-
-        <div style={{ display: "flex", flexWrap: "wrap", gap: "0.75rem", alignItems: "center", paddingTop: "0.5rem", borderTop: "1px solid var(--line)" }}>
-          <div style={{ flex: "1 1 200px" }}>
-            <label htmlFor="menu-search" className="sr-only">Filter dishes</label>
-            <input
-              id="menu-search"
-              type="search"
-              placeholder="Filter dishes by name…"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
           </div>
-          <label className="checkbox-row">
-            <input type="checkbox" checked={onlySuitable} onChange={(e) => setOnlySuitable(e.target.checked)} />
-            <span>Show compatible dishes only</span>
-          </label>
+        </div>
+        <div className="menu-hero-body">
+          <div className="small muted" style={{ display: "flex", flexWrap: "wrap", gap: "0.75rem", alignItems: "center" }}>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: "0.25rem", fontWeight: 700, color: "var(--ink)" }}>
+              <StarIcon size={14} /> {menu.restaurant.rating}
+            </span>
+            {menu.restaurant.etaMinutes !== undefined ? (
+              <span style={{ display: "inline-flex", alignItems: "center", gap: "0.25rem" }}>
+                <ClockIcon size={14} /> ETA ~{menu.restaurant.etaMinutes} min
+              </span>
+            ) : null}
+            <span>· {menu.dishes.length} dishes · Illustrative cuisine banner</span>
+          </div>
+
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "0.7rem", alignItems: "center" }}>
+            <div style={{ flex: "1 1 210px" }}>
+              <label htmlFor="menu-search" className="sr-only">Filter dishes</label>
+              <input
+                id="menu-search"
+                type="search"
+                placeholder="Search dishes on this menu…"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </div>
+            <div className="cuisine-chip-bar" role="group" aria-label="Menu categories">
+              {(
+                [
+                  ["all", "All"],
+                  ["suitable", "Safe for me"],
+                  ["veg", "Veg"],
+                  ["jain", "Jain"],
+                  ["mild", "Mild (0–2)"],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  className={`chip${category === key ? " active" : ""}`}
+                  aria-pressed={category === key}
+                  onClick={() => setCategory(key)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
       </header>
 
-      {error ? (
-        <div className="alert alert-error" role="alert">
-          <AlertTriangleIcon size={18} style={{ flexShrink: 0, marginTop: 2 }} />
-          <div className="alert-body">{error}</div>
-        </div>
-      ) : null}
-
+      {error ? <ErrorBanner message={error} onRetry={() => void load()} /> : null}
       {notice ? (
-        <div className="alert alert-success" role="status">
-          <CheckCircleIcon size={18} style={{ flexShrink: 0, marginTop: 2 }} />
-          <div className="alert-body">
-            {notice} <Link href="/cart" style={{ fontWeight: 700, color: "inherit" }}>View cart →</Link>
-          </div>
-        </div>
+        <Toast
+          kind="success"
+          message={notice}
+          action={
+            <Link href="/cart" className="btn btn-sm">
+              View cart →
+            </Link>
+          }
+          onDismiss={() => setNotice(null)}
+        />
       ) : null}
 
-      <ul className="clean grid-auto">
-        {visibleDishes.map((d) => (
-          <li key={d.id} className="card" style={{ display: "flex", flexDirection: "column", gap: "0.75rem", justifyContent: "space-between" }}>
-            <div style={{ display: "grid", gap: "0.45rem" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "0.5rem" }}>
-                <div style={{ display: "grid", gap: "0.25rem", minWidth: 0 }}>
-                  <DietBadge vegType={d.vegType} jainFriendly={d.jainFriendly} />
-                  <h2 style={{ fontSize: "1.12rem", fontFamily: "var(--font-sans)", fontWeight: 700, overflowWrap: "anywhere" }}>
-                    {d.name}
-                  </h2>
+      {visibleDishes.length === 0 ? (
+        <EmptyState
+          icon={<AlertTriangleIcon size={22} />}
+          title="No dishes match this filter"
+          description="Try switching back to All dishes or clearing your search query."
+          actions={
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => {
+                setCategory("all");
+                setSearch("");
+              }}
+            >
+              Show all dishes
+            </button>
+          }
+        />
+      ) : (
+        <ul className="clean grid-auto">
+          {visibleDishes.map((d) => (
+            <li
+              key={d.id}
+              className="card"
+              style={{ display: "flex", flexDirection: "column", gap: "0.7rem", justifyContent: "space-between" }}
+            >
+              <div style={{ display: "grid", gap: "0.45rem" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "0.5rem" }}>
+                  <div style={{ display: "grid", gap: "0.25rem", minWidth: 0 }}>
+                    <DietBadge vegType={d.vegType} jainFriendly={d.jainFriendly} />
+                    <h2 style={{ fontSize: "1.1rem", fontFamily: "var(--font-sans)", fontWeight: 700, overflowWrap: "anywhere" }}>
+                      {d.name}
+                    </h2>
+                  </div>
+                  <strong className="tabular" style={{ flexShrink: 0, fontSize: "1.05rem", color: "var(--brand)" }}>
+                    {inr(d.pricePaise)}
+                  </strong>
                 </div>
-                <strong className="tabular" style={{ flexShrink: 0, fontSize: "1.05rem" }}>
-                  {inr(d.pricePaise)}
-                </strong>
+
+                <div className="xs muted" style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem", alignItems: "center" }}>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: "0.2rem" }}>
+                    <FlameIcon size={12} /> Spice {d.spiceLevel}/5
+                  </span>
+                  <span>· {d.prepMinutes} min prep</span>
+                  <span>· ★ {d.rating}</span>
+                </div>
+
+                <ConstraintProof
+                  compact
+                  title={`${d.name} compatibility`}
+                  rows={[
+                    {
+                      label: "Diet",
+                      detail: d.dietCompatible ? "Compatible" : "Blocked",
+                      status: d.dietCompatible ? "pass" : "fail",
+                    },
+                    {
+                      label: "Allergens",
+                      detail: d.allergyInfoUnknown
+                        ? "Unknown metadata"
+                        : d.allergens.length
+                          ? d.allergens.join(", ")
+                          : "None listed",
+                      status: !d.allergenSafe ? "fail" : d.allergyInfoUnknown ? "warn" : "pass",
+                    },
+                  ]}
+                />
               </div>
 
-              <div className="xs muted" style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem", alignItems: "center" }}>
-                <span style={{ display: "inline-flex", alignItems: "center", gap: "0.2rem" }}>
-                  <FlameIcon size={12} /> Spice {d.spiceLevel}/5
+              {d.suitable && menu.restaurant.available ? (
+                <button
+                  type="button"
+                  className="btn-soft btn-sm"
+                  style={{ alignSelf: "flex-start" }}
+                  onClick={() => void addToCart(d)}
+                >
+                  <PlusIcon size={14} /> Add to cart
+                </button>
+              ) : (
+                <span className="badge badge-danger" role="note" style={{ alignSelf: "flex-start", whiteSpace: "normal" }}>
+                  {!menu.restaurant.available
+                    ? "Unavailable — restaurant closed"
+                    : d.rejectionReasons?.map((r) => r.message).join("; ") ?? "Incompatible with your profile"}
                 </span>
-                <span>· {d.prepMinutes} min prep</span>
-                <span>· ★ {d.rating}</span>
-              </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
 
-              <ConstraintProof
-                compact
-                title={`${d.name} compatibility`}
-                rows={[
-                  {
-                    label: "Diet",
-                    detail: d.dietCompatible ? "Compatible" : "Blocked",
-                    status: d.dietCompatible ? "pass" : "fail",
-                  },
-                  {
-                    label: "Allergens",
-                    detail: d.allergyInfoUnknown
-                      ? "Unknown metadata"
-                      : d.allergens.length
-                        ? d.allergens.join(", ")
-                        : "None listed",
-                    status: !d.allergenSafe ? "fail" : d.allergyInfoUnknown ? "warn" : "pass",
-                  },
-                ]}
-              />
-            </div>
-
-            {d.suitable && menu.restaurant.available ? (
-              <button type="button" className="btn-soft btn-sm" style={{ alignSelf: "flex-start" }} onClick={() => void addToCart(d)}>
-                <PlusIcon size={14} /> Add to cart
-              </button>
-            ) : (
-              <span className="badge badge-danger" role="note" style={{ alignSelf: "flex-start", whiteSpace: "normal" }}>
-                {!menu.restaurant.available
-                  ? "Unavailable — restaurant closed"
-                  : d.rejectionReasons?.map((r) => r.message).join("; ") ?? "Incompatible with your profile"}
-              </span>
-            )}
-          </li>
-        ))}
-      </ul>
+      {/* Unobtrusive Persistent Cart Summary Dock */}
+      {cart && cartItemCount > 0 ? (
+        <div className="menu-cart-dock" role="region" aria-label="Cart summary">
+          <div style={{ display: "flex", alignItems: "center", gap: "0.6rem" }}>
+            <BagIcon size={18} />
+            <span className="small" style={{ fontWeight: 700 }}>
+              {cartItemCount} {cartItemCount === 1 ? "item" : "items"} ·{" "}
+              <span className="tabular">{inr(cart.pricing.totalPaise)}</span>
+            </span>
+          </div>
+          <Link href="/cart" className="btn btn-mango btn-sm">
+            Review cart →
+          </Link>
+        </div>
+      ) : null}
     </div>
   );
 }
