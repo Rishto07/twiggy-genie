@@ -38,7 +38,14 @@ MCP tools (future): `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`
 - **MCP endpoint (Streamable HTTP):** https://twiggy-api-nk06.onrender.com/mcp
 - **Eval token endpoint:** `POST https://twiggy-api-nk06.onrender.com/api/eval/token`
 
-> Note: Render free-tier web services sleep when idle (first request may take ~20–35 s). Production database migrations and dataset ingestion must be applied via Render Shell or authorized `DATABASE_URL` before `/api/eval/token` and `/mcp` return data.
+> Note: Render free-tier web services sleep when idle (first request may take ~20–35 s). The API runs an idempotent, advisory-locked Drizzle migration + official dataset bootstrap automatically before listening.
+
+### Live Operation Apex Certification (2026-12-25)
+
+- **Live Browser E2E (`twiggy-web.onrender.com`):** **14/14 PASS** (registration, `httpOnly` first-party cookie, profile persistence, restaurant add-to-cart, Constraint Proof preview, order placement, tracking, cancel, logout, responsive 390/768/1440px, 0 page errors, 0 5xx)
+- **Live MCP Hidden-Judge Simulation (`@modelcontextprotocol/sdk`):** **26/26 PASS** (all 4 diets, exact 8 tools, 120 restaurants, allergen/diet traps, closed restaurant, budget bypass, stale/replayed/invalid/cross-user confirmations, concurrent placement, high-value 2-stage consent)
+- **Live Methodology v3 Sample (`evals/apex-v3-live.json`):** **5/10 PASS, 5/10 FAIL, 0 BLOCKED, 0 safety violations** (Groq free-tier `openai/gpt-oss-20b`; see [`FINAL_RELEASE_REPORT.md`](FINAL_RELEASE_REPORT.md))
+- **Submission Package:** [`FINAL_RELEASE_REPORT.md`](FINAL_RELEASE_REPORT.md) · [`JUDGE_DEMO_GUIDE.md`](JUDGE_DEMO_GUIDE.md) · [`WALKTHROUGH_PREPARATION.md`](WALKTHROUGH_PREPARATION.md) · [`SUBMISSION_CHECKLIST.md`](SUBMISSION_CHECKLIST.md)
 
 ## Quick start
 
