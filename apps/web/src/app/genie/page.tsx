@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { apiFetch, apiStream } from "@/lib/api";
 import { ConstraintProof, DietBadge, type ProofRow } from "@/components/ConstraintProof";
+import { PortalOverlay } from "@/components/PortalOverlay";
 import {
   AlertTriangleIcon,
   BagIcon,
@@ -170,6 +171,8 @@ function GenieWorkspace() {
   const stickToBottomRef = useRef(true);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const lastAssistantRef = useRef("");
+  const historyCloseRef = useRef<HTMLButtonElement | null>(null);
+  const cartCloseRef = useRef<HTMLButtonElement | null>(null);
 
   const [voiceState, setVoiceState] = useState<"idle" | "recording">("idle");
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
@@ -697,6 +700,8 @@ function GenieWorkspace() {
           type="button"
           className="btn-secondary btn-sm mobile-history-btn"
           onClick={() => setHistoryOpen(true)}
+          aria-expanded={historyOpen}
+          aria-controls="genie-history-drawer"
         >
           <MenuIcon size={16} /> Chats ({conversations.length})
         </button>
@@ -705,6 +710,8 @@ function GenieWorkspace() {
           type="button"
           className="btn-secondary btn-sm mobile-cart-trigger"
           onClick={() => setCartSheetOpen(true)}
+          aria-expanded={cartSheetOpen}
+          aria-controls="genie-cart-sheet"
         >
           <BagIcon size={16} /> Cart {cartItemCount > 0 ? `(${cartItemCount})` : ""}
         </button>
@@ -987,62 +994,58 @@ function GenieWorkspace() {
       </div>
 
       {/* Mobile Conversation Drawer */}
-      {historyOpen ? (
-        <div
-          className="drawer-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Conversation history"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setHistoryOpen(false);
-          }}
-        >
-          <div className="drawer-panel">
-            <div className="drawer-header">
-              <h2 style={{ fontSize: "1.15rem", display: "inline-flex", alignItems: "center", gap: "0.4rem" }}>
-                <MessageSquareIcon size={18} /> Conversations
-              </h2>
-              <button
-                type="button"
-                className="btn-ghost btn-icon"
-                aria-label="Close conversations"
-                onClick={() => setHistoryOpen(false)}
-              >
-                <XIcon size={20} />
-              </button>
-            </div>
-            {renderHistoryList()}
-          </div>
+      <PortalOverlay
+        open={historyOpen}
+        onClose={() => setHistoryOpen(false)}
+        ariaLabel="Conversation history"
+        backdropClassName="drawer-backdrop"
+        panelClassName="drawer-panel"
+        panelId="genie-history-drawer"
+        closeAtMedia="(min-width: 1160px)"
+        initialFocusRef={historyCloseRef}
+      >
+        <div className="drawer-header">
+          <h2 style={{ fontSize: "1.15rem", display: "inline-flex", alignItems: "center", gap: "0.4rem" }}>
+            <MessageSquareIcon size={18} /> Conversations
+          </h2>
+          <button
+            ref={historyCloseRef}
+            type="button"
+            className="btn-ghost btn-icon"
+            aria-label="Close conversations"
+            onClick={() => setHistoryOpen(false)}
+          >
+            <XIcon size={20} />
+          </button>
         </div>
-      ) : null}
+        {renderHistoryList()}
+      </PortalOverlay>
 
       {/* Mobile Cart Bottom Sheet */}
-      {cartSheetOpen ? (
-        <div
-          className="sheet-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Live cart"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setCartSheetOpen(false);
-          }}
-        >
-          <div className="sheet-panel">
-            <div className="sheet-handle" aria-hidden="true" />
-            <div style={{ display: "flex", justifyContent: "flex-end" }}>
-              <button
-                type="button"
-                className="btn-ghost btn-icon"
-                aria-label="Close cart"
-                onClick={() => setCartSheetOpen(false)}
-              >
-                <XIcon size={20} />
-              </button>
-            </div>
-            {renderCartContents()}
-          </div>
+      <PortalOverlay
+        open={cartSheetOpen}
+        onClose={() => setCartSheetOpen(false)}
+        ariaLabel="Live cart"
+        backdropClassName="sheet-backdrop"
+        panelClassName="sheet-panel"
+        panelId="genie-cart-sheet"
+        closeAtMedia="(min-width: 900px)"
+        initialFocusRef={cartCloseRef}
+      >
+        <div className="sheet-handle" aria-hidden="true" />
+        <div style={{ display: "flex", justifyContent: "flex-end" }}>
+          <button
+            ref={cartCloseRef}
+            type="button"
+            className="btn-ghost btn-icon"
+            aria-label="Close cart"
+            onClick={() => setCartSheetOpen(false)}
+          >
+            <XIcon size={20} />
+          </button>
         </div>
-      ) : null}
+        {renderCartContents()}
+      </PortalOverlay>
 
       {/* Sticky Reachable Cart Bar (Mobile / Tablet) */}
       {cart && cartItemCount > 0 ? (

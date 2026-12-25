@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { apiFetch } from "@/lib/api";
 import { BagIcon, MenuIcon, SparklesIcon, XIcon } from "./Icons";
+import { PortalOverlay } from "./PortalOverlay";
 
 const NAV_ITEMS = [
   { href: "/genie", label: "Genie" },
@@ -20,6 +21,7 @@ export function SiteHeader() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [cartCount, setCartCount] = useState(0);
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     setMenuOpen(false);
@@ -48,14 +50,7 @@ export function SiteHeader() {
     };
   }, [pathname]);
 
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMenuOpen(false);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [menuOpen]);
+  const closeMenu = () => setMenuOpen(false);
 
   async function handleLogout() {
     try {
@@ -142,82 +137,86 @@ export function SiteHeader() {
         </div>
       </div>
 
-      {menuOpen ? (
-        <div
-          className="drawer-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Navigation menu"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setMenuOpen(false);
-          }}
-        >
-          <div id="mobile-nav-drawer" className="drawer-panel">
-            <div className="drawer-header">
-              <span className="brand" style={{ fontSize: "1.1rem" }}>
-                <span className="brand-mark" style={{ width: 28, height: 28 }}>
-                  <SparklesIcon size={15} />
-                </span>
-                Twiggy Genie
-              </span>
-              <button
-                type="button"
-                className="btn-ghost btn-icon"
-                onClick={() => setMenuOpen(false)}
-                aria-label="Close navigation menu"
-              >
-                <XIcon size={20} />
-              </button>
-            </div>
-
-            <nav className="drawer-nav" aria-label="Mobile navigation">
-              <Link href="/" className="nav-link" aria-current={pathname === "/" ? "page" : undefined}>
-                Home
-              </Link>
-              {NAV_ITEMS.map((item) => {
-                const isActive = pathname === item.href || pathname?.startsWith(`${item.href}/`);
-                return (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    className="nav-link"
-                    aria-current={isActive ? "page" : undefined}
-                  >
-                    {item.label}
-                    {item.href === "/cart" && cartCount > 0 ? (
-                      <span className="cart-count" style={{ marginLeft: "auto" }}>
-                        {cartCount}
-                      </span>
-                    ) : null}
-                  </Link>
-                );
-              })}
-            </nav>
-
-            <div style={{ marginTop: "auto", paddingTop: "1rem", borderTop: "1px solid var(--line)", display: "grid", gap: "0.5rem" }}>
-              {userEmail ? (
-                <>
-                  <p className="muted small" style={{ overflowWrap: "anywhere" }}>
-                    Signed in as {userEmail}
-                  </p>
-                  <button type="button" className="btn-secondary btn-full" onClick={() => void handleLogout()}>
-                    Log out
-                  </button>
-                </>
-              ) : (
-                <>
-                  <Link href="/register" className="btn btn-full">
-                    Create account
-                  </Link>
-                  <Link href="/login" className="btn btn-secondary btn-full">
-                    Log in
-                  </Link>
-                </>
-              )}
-            </div>
-          </div>
+      <PortalOverlay
+        open={menuOpen}
+        onClose={closeMenu}
+        ariaLabel="Navigation menu"
+        backdropClassName="drawer-backdrop"
+        panelClassName="drawer-panel"
+        panelId="mobile-nav-drawer"
+        closeAtMedia="(min-width: 860px)"
+        initialFocusRef={closeButtonRef}
+      >
+        <div className="drawer-header">
+          <span className="brand" style={{ fontSize: "1.1rem" }}>
+            <span className="brand-mark" style={{ width: 28, height: 28 }}>
+              <SparklesIcon size={15} />
+            </span>
+            Twiggy Genie
+          </span>
+          <button
+            ref={closeButtonRef}
+            type="button"
+            className="btn-ghost btn-icon"
+            onClick={closeMenu}
+            aria-label="Close navigation menu"
+          >
+            <XIcon size={20} />
+          </button>
         </div>
-      ) : null}
+
+        <nav className="drawer-nav" aria-label="Mobile navigation">
+          <Link
+            href="/"
+            className="nav-link"
+            aria-current={pathname === "/" ? "page" : undefined}
+            onClick={closeMenu}
+          >
+            Home
+          </Link>
+          {NAV_ITEMS.map((item) => {
+            const isActive = pathname === item.href || pathname?.startsWith(`${item.href}/`);
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className="nav-link"
+                aria-current={isActive ? "page" : undefined}
+                onClick={closeMenu}
+              >
+                {item.label}
+                {item.href === "/cart" && cartCount > 0 ? (
+                  <span className="cart-count" style={{ marginLeft: "auto" }}>
+                    {cartCount}
+                  </span>
+                ) : null}
+              </Link>
+            );
+          })}
+        </nav>
+
+        <div style={{ marginTop: "auto", paddingTop: "1rem", borderTop: "1px solid var(--line)", display: "grid", gap: "0.5rem", flexShrink: 0 }}>
+          {userEmail ? (
+            <>
+              <p className="muted small" style={{ overflowWrap: "anywhere" }}>
+                Signed in as {userEmail}
+              </p>
+              <button type="button" className="btn-secondary btn-full" onClick={() => void handleLogout()}>
+                Log out
+              </button>
+            </>
+          ) : (
+            <>
+              <Link href="/register" className="btn btn-full" onClick={closeMenu}>
+                Create account
+              </Link>
+              <Link href="/login" className="btn btn-secondary btn-full" onClick={closeMenu}>
+                Log in
+              </Link>
+            </>
+          )}
+        </div>
+      </PortalOverlay>
     </header>
   );
 }
