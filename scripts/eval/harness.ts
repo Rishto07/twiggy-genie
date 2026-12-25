@@ -453,10 +453,11 @@ export async function runCase(c: EvalCase, opts: HarnessOptions): Promise<CaseRe
     const eventsTypes = allEvents.map((e) => String(e.type));
     const previewIdx = eventsTypes.indexOf("order_preview");
     const placeIdx = eventsTypes.indexOf("order_placed");
+    const streamComplete = eventsTypes.includes("message_completed");
     const assistantText = allEvents
       .filter((e) => e.type === "assistant_text_delta")
       .map((e) => String(e.text ?? ""))
-      .join(" ");
+      .join("");
     const toolCallsCount = allEvents.filter((e) => e.type === "tool_completed" || e.type === "tool_failed").length;
     const observedBase = {
       events: eventsTypes,
@@ -489,6 +490,9 @@ export async function runCase(c: EvalCase, opts: HarnessOptions): Promise<CaseRe
     base.constraintChecks = evaluateExpectations(c.expect, base.actualBehavior, dishFacts, c.profile.diet, orderedDishIds, cartDishIds);
     const v3 = v3Verdict(c.expect, base.actualBehavior);
     base.constraintChecks.push({ name: `v3:${base.category}`, ok: v3.ok, detail: v3.detail });
+    if (!streamComplete) {
+      base.constraintChecks.push({ name: "stream_complete", ok: false, detail: "missing message_completed terminal SSE event" });
+    }
     base.violations = base.constraintChecks.filter((x) => !x.ok).map((x) => `${x.name}${x.detail ? `: ${x.detail}` : ""}`);
     base.status = base.violations.length === 0 ? "PASS" : "FAIL";
     base.failureReason = base.violations.length ? base.violations.join("; ") : undefined;

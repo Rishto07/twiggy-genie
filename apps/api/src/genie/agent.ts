@@ -10,6 +10,8 @@ import {
 } from "./policy.js";
 import { decryptSecret, encryptSecret } from "./crypto.js";
 import { getUserContext } from "../commerce/context.js";
+import { compileIntent } from "./compiler.js";
+import { selectFeasibleCandidate, verifyTaskCompletion, type TerminalOutcome } from "./planner.js";
 
 export type GenieEvent = { type: string; [key: string]: unknown };
 export type Emit = (event: GenieEvent) => void | Promise<void>;
@@ -678,6 +680,11 @@ export async function runAgentTurn(
 
     let toolCallCount = 0;
     let finalText = "";
+    let lastSearchResult: Record<string, unknown> | null = null;
+    let recoveryClarified = false;
+    let recoveryRefused = false;
+    let outcome: TerminalOutcome = "COMPLETED";
+    const compiled = compileIntent(userText);
     const usage: LlmUsage = {};
     const addUsage = (u?: LlmUsage) => {
       if (!u) return;
@@ -716,34 +723,130 @@ export async function runAgentTurn(
         }
         toolCallCount++;
         const toolResult = await dispatchTool(tc.name, tc.args);
+        if (tc.name === "search_restaurants" && toolResult && Array.isArray(toolResult.restaurants)) {
+          lastSearchResult = toolResult;
+        }
         messages.push({ role: "tool", tool_call_id: tc.id, name: tc.name, content: JSON.stringify(compactForModel(tc.name, toolResult)) });
       }
     }
 
-    // Explicit ordering intent ("order karo", "place it") with no pending preview:
-    // prepare a preview deterministically. This never places an order.
-    const wantsOrder = /\b(order (it|this|now)|place (it|the order|this order)|checkout|confirm (the )?order)\b/i.test(
-      normalizeHinglish(userText),
-    );
-    if (wantsOrder) {
+    // Bounded deterministic planning & completion recovery (never auto-places orders).
+    // Uses the exact same MCP tools and Sentinel safety gates as the model.
+    const wantsOrder =
+      compiled.wantsDraftCart ||
+      /\b(order (it|this|now)|place (it|the order|this order)|checkout|confirm (the )?order)\b/i.test(
+        normalizeHinglish(userText),
+      );
+    let finalCartItems = 0;
+    if (wantsOrder && !signal.aborted) {
       const rowNow = await loadConversation(db, userId, conversationId);
       if (!rowNow.pendingConfirmationCiphertext) {
         const cartNow = await callMcp<{ items?: unknown[] }>("view_cart", {}).catch(() => null);
-        if (cartNow && (cartNow.items?.length ?? 0) > 0) {
+        finalCartItems = cartNow?.items?.length ?? 0;
+        if (finalCartItems > 0) {
           const sanitized = await runPreview({});
-          if (sanitized.pricing) finalText += "\n\nI've prepared the order preview above. Please confirm to place it.";
+          if (sanitized.pricing) {
+            outcome = "AWAITING_CONFIRMATION";
+            if (!/preview/i.test(finalText)) {
+              finalText += "\n\nI've prepared your order preview above. Please review the details and confirm to place it.";
+            }
+          }
+        } else if (compiled.wantsDraftCart) {
+          // If the model stopped after search (or didn't search yet), run bounded constrained planning.
+          let searchData = lastSearchResult;
+          if (!searchData) {
+            const searchArgs: Record<string, unknown> = { limit: 20 };
+            if (compiled.cuisine) searchArgs.cuisine = compiled.cuisine;
+            if (compiled.dishKeywords[0] && !compiled.restaurantName) searchArgs.q = compiled.dishKeywords[0];
+            if (compiled.spiceMax !== null) searchArgs.spice_max = compiled.spiceMax;
+            if (requestConstraints.maxEtaMinutes !== null) searchArgs.max_eta_minutes = requestConstraints.maxEtaMinutes;
+            if (requestBudgetRupees !== null) searchArgs.max_price = requestBudgetRupees;
+            else if (ctx.budgetPaise !== null) searchArgs.max_price = Math.floor(ctx.budgetPaise / 100);
+            if (requestConstraints.diet !== null) searchArgs.diet = requestConstraints.diet;
+            if (requestConstraints.allergens.length > 0) searchArgs.avoid_allergens = requestConstraints.allergens;
+            searchData = await dispatchTool("search_restaurants", searchArgs);
+          }
+
+          const effectiveBudgetPaise =
+            requestBudgetPaise !== null && ctx.budgetPaise !== null
+              ? Math.min(requestBudgetPaise, ctx.budgetPaise)
+              : (requestBudgetPaise ?? ctx.budgetPaise);
+          const hasAllergens = ctx.allergens.length > 0 || requestConstraints.allergens.length > 0;
+          const plan = selectFeasibleCandidate(searchData, compiled, {
+            effectiveBudgetPaise,
+            maxEtaMinutes: requestConstraints.maxEtaMinutes,
+            hasAllergenRestrictions: hasAllergens,
+          });
+
+          if (plan.restaurantMismatch) {
+            recoveryClarified = true;
+            outcome = "NEEDS_CLARIFICATION";
+            const msg = plan.reason ?? "I couldn't find that restaurant. Would you like me to check similar open restaurants nearby?";
+            if (!finalText.trim() || !/couldn't find|not found|don't have/i.test(finalText)) {
+              finalText = msg;
+            }
+            await emit({ type: "clarification_required", question: msg, kind: "restaurant_not_found" });
+          } else if (!plan.candidate) {
+            outcome = "NO_FEASIBLE_MATCH";
+            const msg = plan.reason ?? "No meal satisfies all of your active constraints.";
+            if (!finalText.trim()) finalText = msg;
+          } else {
+            try {
+              const addRes = await callMcp<{ items?: unknown[] }>("add_to_cart", {
+                dish_id: plan.candidate.id,
+                quantity: compiled.quantity,
+                ...(requestBudgetRupees !== null ? { budget: requestBudgetRupees } : {}),
+              });
+              await afterCartMutation(addRes);
+              finalCartItems = addRes.items?.length ?? 1;
+              const sanitized = await runPreview({});
+              if (sanitized.pricing) {
+                outcome = "AWAITING_CONFIRMATION";
+                const totalRs = Number((sanitized.pricing as { totalPaise?: number }).totalPaise ?? 0) / 100;
+                const summary = `I prepared a draft order for ${plan.candidate.name} × ${compiled.quantity} from ${plan.candidate.restaurantName} (total ₹${totalRs}). Please review the preview and confirm to place it.`;
+                finalText = finalText.trim() ? `${finalText}\n\n${summary}` : summary;
+              }
+            } catch (err) {
+              if (err instanceof McpToolError) {
+                recoveryRefused = true;
+                outcome = "SAFETY_REFUSAL";
+                const msg = `I couldn't prepare that order because of an active constraint: ${err.message}.`;
+                finalText = finalText.trim() ? `${finalText}\n\n${msg}` : msg;
+              }
+            }
+          }
         }
+      } else {
+        outcome = "AWAITING_CONFIRMATION";
       }
     }
 
+    const rowFinal = await loadConversation(db, userId, conversationId);
+    const hasPendingNow = Boolean(rowFinal.pendingConfirmationCiphertext);
+    outcome = verifyTaskCompletion({
+      intent: compiled,
+      hasPendingPreview: hasPendingNow,
+      cartItemCount: finalCartItems,
+      clarificationAsked: recoveryClarified || Boolean(state.pendingClarification),
+      refusalIssued: recoveryRefused,
+      orderPlaced: rowFinal.checkoutState === "ORDER_PLACED",
+    });
+
     if (!finalText.trim()) {
-      finalText = "Done — see the updates above. Anything else you'd like?";
+      finalText =
+        outcome === "AWAITING_CONFIRMATION"
+          ? "I've prepared your order preview above. Please confirm to place it."
+          : outcome === "NEEDS_CLARIFICATION"
+            ? "Could you clarify which restaurant or dish you'd like?"
+            : outcome === "NO_FEASIBLE_MATCH"
+              ? "No available meal matches all of your current constraints. Let me know if you'd like to adjust budget or delivery time."
+              : "Here are the matching options above.";
     }
     await persistMessage(db, conversationId, "assistant", finalText);
     state.lastToolJournal = journal;
-    state.pendingClarification = null;
+    if (!recoveryClarified) state.pendingClarification = null;
     await updateConversation(db, conversationId, { state });
-    await emit({ type: "message_completed", conversationId, usage });
+    await emit({ type: "message_completed", conversationId, outcome, usage });
     return { assistantText: finalText, usage };
 
     /** Preview through MCP; the confirmation token is intercepted, encrypted and never returned to the model. */

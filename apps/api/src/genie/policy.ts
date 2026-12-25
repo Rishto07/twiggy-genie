@@ -190,7 +190,7 @@ export function extractRequestAllergens(rawText: string): string[] {
       if (
         NEGATION_CONTEXT.test(before) ||
         /\b(allergic to|allergy to)\b[^.]{0,30}$/.test(before) ||
-        /^\s*(nahi|nahin|mat|se allergy|se allergic|allergy)/.test(after)
+        /^(\s*(nahi|nahin|mat|se allergy|se allergic|allergy)|[\s-]+free\b)/.test(after)
       ) {
         found.add(canonical);
       }
