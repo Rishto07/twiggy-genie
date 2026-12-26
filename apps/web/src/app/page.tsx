@@ -109,9 +109,9 @@ export default function HomePage() {
       <section className="hero" aria-labelledby="hero-heading">
         <div className="hero-inner">
           <div className="hero-copy">
-            <span className="hero-kicker">Contemporary Indian Food Concierge</span>
+            <span className="hero-kicker">India AI Open 2026 · Build Track</span>
             <h1 id="hero-heading" className="hero-title">
-              Fresh food, <em>honestly</em> checked for you.
+              Bold <em>cravings.</em><br />Hard rules.
             </h1>
             <p className="lede">
               Describe dinner in English or Hinglish. Twiggy Genie searches real restaurant menus,
@@ -186,7 +186,7 @@ export default function HomePage() {
             </div>
             <div className="hero-photo-body">
               <ConstraintProof
-                title="Why this fits (illustrative)"
+                title="Why this fits you"
                 rows={[
                   { label: "Diet", detail: "Vegetarian profile applied", status: "pass" },
                   { label: "Allergens", detail: "Peanut excluded", status: "pass" },
